@@ -28,12 +28,16 @@ mkdirSync(output, { recursive: true, mode: 0o700 });
 function engagementState() {
   if (process.env.CBH_PLAYWRIGHT_ISOLATED === '1') return null;
   try {
-    const r = spawnSync('python3', [path.join(repoDir, 'engine', 'identity.py'), 'storage-state'],
-      { encoding: 'utf8', timeout: 10000, cwd: process.cwd() });
-    const line = (r.stdout || '').trim();
+    const r = spawnSync('python3', [path.join(repoDir, 'engine', 'identity.py'), 'storage-state',
+      '--with-profile'], { encoding: 'utf8', timeout: 10000, cwd: process.cwd() });
+    const [line, profile] = (r.stdout || '').trim().split('\n').map(s => s.trim());
+    // Second line: the account selected with `cbh accounts use <name>` or
+    // CBH_BROWSER_ACCOUNT has its own profile dir (engine/accounts.py).
+    if (r.status === 0 && profile) accountProfile = profile;
     return r.status === 0 && line ? line : null;
   } catch { return null; }
 }
+let accountProfile = null;
 
 // Headed window: Grok / any inline-gated client with a display. Claude Code
 // (CLAUDECODE=1, no GROK_*) stays headless. Grok Build's compat layer leaks
@@ -128,7 +132,8 @@ if (chromeBin) args.push('--executable-path', chromeBin);
 // A Chromium user-data-dir is not a Firefox profile, so each engine gets its own
 // directory. Switching engines therefore means logging in again in that profile.
 const profileName = engine === 'chromium' ? 'browser-profile' : `browser-profile-${engine}`;
-const profileDir = statePath ? path.join(path.dirname(statePath), profileName) : null;
+const profileDir = accountProfile
+  || (statePath ? path.join(path.dirname(statePath), profileName) : null);
 
 // A profile held by another session used to be fatal here, and a dead MCP server does not
 // respawn: measured 2026-11-20, .mcp.json named standoff365/acmeshop (written by another

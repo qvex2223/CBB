@@ -79,6 +79,109 @@ def operator_words(prompt: str) -> str:
     return _PASTE_OPEN_RE.sub("", _PASTE_BLOCK_RE.sub(" ", prompt or ""))
 
 
+# The exception: a paste whose FIRST line is a hunting order. The operator keeps a
+# standing hunt template and pastes it ("Начни хантить standoff365/acmeshop.\n\nПорядок:
+# …"); stripping it left a hunting order unarmed on 2026-11-20 and the orchestrator had
+# to arm by hand. Only an imperative at the very start of the paste's first line counts,
+# so a digest that mentions "recon" mid-sentence still arms nothing. A paste never
+# disarms: a pasted "stop hunting" is somebody else's words.
+PASTED_ORDER_RE = re.compile(
+    r"^\W{0,4}(?:начни|начинай|начнём|начнем|продолжай|продолжи|продолжим|хантим|"
+    r"start|keep|continue|resume)\s+(?:\S+\s+){0,2}?(?:хант\w*|охот\w*|hunt\w*)",
+    re.I)
+_PASTE_BODY_RE = re.compile(
+    r"<pasted_content\b[^>]*>(.*?)(?:</pasted_content\b[^>]*>|\Z)", re.S | re.I)
+
+
+def pasted_orders(prompt: str) -> str:
+    """The first line of every paste that opens with a hunting order."""
+    out = []
+    for body in _PASTE_BODY_RE.findall(prompt or ""):
+        first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+        if PASTED_ORDER_RE.match(first):
+            out.append(first)
+    return "\n".join(out)
+
+
+# The operator handing over accounts: "вот у меня два аккаунта, я залогинюсь", "есть
+# второй аккаунт", "I have two accounts". The agent opens one login window per account
+# and remembers it (engine/accounts.py); the operator types the credentials. On
+# 2026-11-20 the same request cost four turns: a `!`-run window printed nothing, an
+# interrupt closed it, and profiles were named by hand.
+ACCOUNT_RE = re.compile(
+    r"(?<![\w])(?:у\s+меня|есть|вот|даю|дам|держи|добавь|ещё|еще|втор\w*|нов\w*|"
+    r"дв[аеу]\w*|тр[иёе]\w*|\d)\W{0,3}(?:\w+\W{1,3}){0,3}?"
+    r"(?:аккаунт\w*|акк\w*|учетк\w*|учётк\w*|учетн\w+\s+запис\w*|логин\w*)|"
+    r"\b(?:i\s+have|here\s+are|got|another|second|two|three|\d)\s+(?:\w+\s+){0,2}?accounts?\b",
+    re.I)
+
+
+# Negations and hypotheticals: "у меня нет аккаунта", "если я ему даю несколько аккаунтов"
+# (a request to build this feature, not a handover).
+_ACCOUNT_NEG_RE = re.compile(
+    r"(?<![\w])(?:нет\w*|не\s+у\s+меня|нема|если|когда|бы|no|don'?t|do\s+not|if|when)(?![\w])",
+    re.I)
+
+
+def hands_over_accounts(prompt: str) -> bool:
+    """The operator offers accounts — not a question, not "у меня нет аккаунта"."""
+    if QUESTION_RE.match(prompt or ""):
+        return False
+    for m in ACCOUNT_RE.finditer(prompt or ""):
+        window = prompt[max(0, m.start() - 25):m.end()]
+        if not _ACCOUNT_NEG_RE.search(window):
+            return True
+    return False
+
+
+def _program_flag(ev: dict) -> tuple[str, object]:
+    try:
+        from hunt_mode import engagement_dir  # type: ignore
+        eng = engagement_dir(ev.get("session_id", ""), str(ev.get("cwd") or ""))
+    except Exception:  # noqa: BLE001
+        eng = None
+    if eng is None:
+        return " --program <platform/program>", None
+    try:
+        from paths import targets_root  # type: ignore
+        rel = str(Path(eng).resolve().relative_to(Path(targets_root()).resolve()))
+    except Exception:  # noqa: BLE001
+        rel = Path(eng).name
+    return f" --program {rel}", eng
+
+
+def account_handover_text(ev: dict) -> str:
+    """The procedure, or '' outside an engagement (a toolkit-development session that
+    talks ABOUT accounts must not be told to open login windows)."""
+    flag, eng = _program_flag(ev)
+    if eng is None:
+        return ""
+    known, url_known = "", False
+    if eng is not None:
+        try:
+            import accounts  # type: ignore
+            known = accounts.summary_line(Path(eng))
+            url_known = bool(accounts.remembered_login(Path(eng))[0])
+        except Exception:  # noqa: BLE001
+            pass
+    url = "" if url_known else " --url <the in-scope login page>"
+    return (
+        "ACCOUNT HANDOVER — the operator logs in to each account in a window YOU open; "
+        "never ask for a password, phone or code, never type them yourself.\n"
+        f"  For each account, ONE AT A TIME: Bash `cbh accounts login{flag}{url}` with "
+        "`run_in_background: true` (a `!` run shows nothing until it ends, and an "
+        "interrupt closes the window). Name omitted = the next free one (buyer1 -> buyer2); "
+        "give `--role seller|admin|…` when it is not a plain user.\n"
+        "  Say in one line which account the window is for, then wait for the task "
+        "notification. Exit 0 = profile, state, curl jar and localStorage saved and "
+        "remembered for every later session; then open the next one. Exit 1 = no login "
+        "within the wait (`--wait`, 15 min): say so once and re-open on the operator's word.\n"
+        "  After the last one: `cbh accounts list`; prove each session with ONE server "
+        "read-back in a worker lane, using `cbh accounts paths <name>`. "
+        "The engagement's ACCOUNT-RULES.md, if any, binds every new account too."
+        + (f"\n  Already registered: {known}" if known else ""))
+
+
 def _client() -> str:
     """Which agent CLI drives this session — ONE implementation, engine/client.py."""
     try:
@@ -285,13 +388,22 @@ def main() -> int:
         return 0
     prompt = operator_words(ev.get("prompt") or "")[:4000]
     session = ev.get("session_id", "")
-    if not prompt.strip():
+    if not prompt.strip() and not pasted_orders(ev.get("prompt") or ""):
         return 0
 
     try:
         from hunt_mode import arm, armed, disarm  # type: ignore
     except Exception:  # noqa: BLE001
         return 0
+
+    if hands_over_accounts(prompt):
+        try:
+            text = account_handover_text(ev)
+            if text:
+                print(text)
+                print("")
+        except Exception:  # noqa: BLE001
+            pass
 
     if DISARM_RE.search(prompt):
         try:
@@ -302,11 +414,19 @@ def main() -> int:
             pass
         return 0
 
-    if not ARM_RE.search(prompt) or QUESTION_RE.match(prompt):
+    order = pasted_orders(ev.get("prompt") or "")
+    own_order = bool(ARM_RE.search(prompt)) and not QUESTION_RE.match(prompt)
+    if not own_order and not order:
         return 0
     try:
         was = armed(session, ev.get("transcript_path", "") or "")
-        arm(session, "prompt: hunt intent")
+        try:
+            from hunt_mode import engagement_in_text  # type: ignore
+            named = engagement_in_text(prompt + "\n" + order)
+        except Exception:  # noqa: BLE001
+            named = None
+        arm(session, "prompt: hunt intent" if own_order else "pasted order: " + order[:120],
+            project_dir=named)
         if not was:
             print(_client_map() + ORDERS.replace("{SPAWN}", _spawn_line())
                         .replace("{CREW}", _crew_line(ev)))

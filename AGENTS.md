@@ -273,6 +273,15 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
 - **Caido** (`127.0.0.1:8080`, auto-started by `scripts/caido-up.sh`) for wire-level questions:
   redirect chains, cookies, replay. Land the final proof in a `poc_runtime` spec. Details
   `docs/caido.md`.
+- **Accounts the operator hands over get one browser profile each.** "вот у меня два аккаунта" is
+  the whole request: `hunt-arm` prints the procedure, and you open the windows — `cbh accounts
+  login` in the background, one at a time; the operator types the credentials, never you. The name
+  (buyer1 → buyer2) and the login page are remembered per engagement, so `--url` is given once. Each
+  account lives in `Targets/<name>/accounts/<account>/` (profile, state, curl jar, localStorage
+  tokens) and in `identity.json` `accounts`. The next session sees them on the `ACCOUNTS` line of
+  the brief, expired tokens named, and logs in again only when a session died. `cbh accounts paths
+  <account>` is what a brief hands a worker; `cbh accounts use <account>` picks the Playwright MCP
+  lane's profile (applies on `/mcp` reconnect).
 - **Accounts:** `identity.json` → `cbh identity new <url>` + self-registration via Playwright → if
   blocked (CAPTCHA, government ID, a phone the operator doesn't have), that is ONE vector: log it in
   `blocked-tests/` and continue on the unauthenticated surface. Never wait for the operator for an account: if `cbh leads`

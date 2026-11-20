@@ -296,6 +296,9 @@ def accounts_held(eng: Path) -> set[str]:
         try:
             d = json.loads(idf.read_text(encoding="utf-8"))
             items = d if isinstance(d, list) else [d]
+            # engine/accounts.py: one row per account the operator handed over.
+            if isinstance(d, dict) and isinstance(d.get("accounts"), dict):
+                items = items + list(d["accounts"].values())
             for it in items:
                 if isinstance(it, dict) and str(it.get("status", "ok")).lower() not in ("failed", "blocked", "dead"):
                     held.add(str(it.get("role") or "user").lower())

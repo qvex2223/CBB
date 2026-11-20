@@ -188,10 +188,7 @@ def gate_bash(ev: dict) -> int:
 
 AGENT_OVERRIDE_RE = re.compile(r"agent-gate:\s*override\s+(\S.*)", re.I)
 FUNNEL_PATH_RE = re.compile(r"(?:^|[\s(`'\"])((?:leads|primitives|findings)/[^\s)`'\"]+\.md)")
-# A worker whose transcript has not moved in this long is not a live lane whatever its
-# meta file says: a killed agent's meta keeps neither `finished` nor `stoppedByUser`
-# (measured 2026-11-13 — two lanes killed at the session's end look exactly like this).
-STALE_WORKER_MINUTES = 20
+# Live-worker detection lives in engine/crew.py now: the stop gate needs the same answer.
 
 
 def _crew_limit(cwd: str) -> tuple[int, str, str]:
@@ -212,39 +209,8 @@ def _crew_limit(cwd: str) -> tuple[int, str, str]:
 
 
 def _live_workers(ev: dict) -> list[str]:
-    """The descriptions of this session's workers that are still running.
-
-    Read from the per-agent `*.meta.json` the client writes beside the transcript, which
-    is the only record that says whether a worker ENDED: `finished` after a hand-back,
-    `stoppedByUser` after a kill. A transcript that has not been appended to for
-    STALE_WORKER_MINUTES is treated as ended whatever its meta says, so one crashed lane
-    cannot wedge the crew for the rest of the session.
-    """
-    tp = ev.get("transcript_path") or ""
-    sid = ev.get("session_id") or ""
-    if not tp or not sid:
-        return []
-    subagents = Path(tp).parent / sid / "subagents"
-    if not subagents.is_dir():
-        return []
-    import time
-    now = time.time()
-    live: list[str] = []
-    for meta_path in sorted(subagents.glob("*.meta.json")):
-        try:
-            meta = json.loads(meta_path.read_text())
-        except Exception:  # noqa: BLE001
-            continue
-        if meta.get("finished") or meta.get("stoppedByUser"):
-            continue
-        jsonl = meta_path.with_name(meta_path.name.replace(".meta.json", ".jsonl"))
-        try:
-            if (now - jsonl.stat().st_mtime) > STALE_WORKER_MINUTES * 60:
-                continue
-        except OSError:
-            continue
-        live.append(str(meta.get("description") or meta_path.stem)[:60])
-    return live
+    import crew  # type: ignore
+    return crew.live_workers(ev)
 
 
 def _batch_size(ev: dict) -> int:
@@ -329,7 +295,14 @@ def gate_agent(ev: dict) -> int:
     except Exception:  # noqa: BLE001
         return 0
 
-    cap, source, eng_name = _crew_limit(cwd)
+    try:
+        from hunt_mode import engagement_dir  # type: ignore
+        eng_here = engagement_dir(ev.get("session_id", ""), cwd)
+    except Exception:  # noqa: BLE001
+        eng_here = None
+    # The session's engagement, not just the cwd: from the repo root the cap resolved to
+    # nothing and any number of lanes went through (2026-11-20).
+    cap, source, eng_name = _crew_limit(str(eng_here) if eng_here else cwd)
     eng_dir = None
     try:
         import lead_queue as LQ  # type: ignore

@@ -20,6 +20,7 @@ Wire as PostToolUse on Bash. Never blocks real work: any internal error exits 0.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -46,10 +47,16 @@ def _command(ev: dict) -> str:
     return ti.get("command", "") if isinstance(ti, dict) else ""
 
 
-def _in_engagement() -> bool:
+def _in_engagement(ev: dict | None = None) -> bool:
+    """Inside an engagement by the cwd, or by the one this session recorded.
+
+    The cwd alone turned this gate off whenever a `cd` left the session at the repo
+    root (2026-11-20). `engine/hunt_mode.engagement_dir` remembers the engagement.
+    """
+    ev = ev or {}
     try:
-        from pacing import find_project_dir  # type: ignore
-        return find_project_dir() is not None
+        from hunt_mode import engagement_dir  # type: ignore
+        return engagement_dir(ev.get("session_id", ""), str(ev.get("cwd") or "")) is not None
     except Exception:  # noqa: BLE001
         return False
 
@@ -61,6 +68,29 @@ def _target_name() -> str:
         return p.name if p else ""
     except Exception:  # noqa: BLE001
         return ""
+
+
+_CORPUS_PATH_RE = re.compile(r"[\w./~-]*responses/[\w./-]+?\.txt")
+_CUT_RE = re.compile(rb"\[bbcurl: truncated \S+ stored (\d+) of (\d+) bytes\]")
+
+
+def truncated_corpus_reads(cmd: str) -> list:
+    """Corpus files this command names whose stored copy is a cut prefix."""
+    out, seen = [], set()
+    for raw in _CORPUS_PATH_RE.findall(cmd or ""):
+        path = Path(os.path.expanduser(raw))
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        try:
+            with path.open("rb") as fh:
+                fh.seek(max(0, path.stat().st_size - 200))
+                m = _CUT_RE.search(fh.read())
+        except OSError:
+            continue
+        if m:
+            out.append({"path": raw, "stored": int(m.group(1)), "total": int(m.group(2))})
+    return out[:3]
 
 
 def _ledger_key(host: str) -> str:
@@ -201,12 +231,23 @@ def main() -> int:
     # Platform / public-data hosts (programme pages, Wayback, CT, NVD) are not targets:
     # flagging them trained the reader to skip the warning (2026-10-20).
     if re.search(r"(^|[;&|]\s*)curl\s", cmd) and "bbcurl" not in cmd:
-        if re.search(r"https?://(?!(localhost|127\.0\.0\.1|[a-z0-9.-]*(standoff365\.com|intigriti\.com|hackerone\.com|bugcrowd\.com|web\.archive\.org|crt\.sh|nvd\.nist\.gov|cisa\.gov)\b))", cmd) and _in_engagement():
+        if re.search(r"https?://(?!(localhost|127\.0\.0\.1|[a-z0-9.-]*(standoff365\.com|intigriti\.com|hackerone\.com|bugcrowd\.com|web\.archive\.org|crt\.sh|nvd\.nist\.gov|cisa\.gov)\b))", cmd) and _in_engagement(ev):
             msgs.append(
                 "GATE BYPASSED: bare `curl` inside an engagement. That request skipped the "
                 "scope check, the pacing budget, the program's mandatory headers, and "
                 "audit.jsonl — so it is also invisible to the stuck detector and cannot "
                 "back a report. Re-run it as `bbcurl` with the same arguments.")
+
+    # --- a census run on a cut copy -------------------------------------------
+    # A corpus copy stored before 2026-11-20 kept the first 256 KB only, and the marker
+    # sits at the END of the file, where a grep never looks. A worker read a 940 KB
+    # chunk's prefix and reported "no list route in the corpus" for routes past the cut.
+    for cut in truncated_corpus_reads(cmd):
+        msgs.append(
+            f"TRUNCATED CORPUS COPY: {cut['path']} holds {cut['stored']} of {cut['total']} "
+            "bytes. A route/sink census on it is incomplete, and a miss there is not a "
+            "negative. Refetch the URL with `bbcurl` — JS/JSON bodies are now stored whole "
+            "and the refetch replaces this copy.")
 
     # The corpus-wide alerts below describe the *last requests fired*, not this
     # command. Raising them after `ls` or a file edit blamed unrelated work on an old

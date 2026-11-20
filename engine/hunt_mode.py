@@ -78,21 +78,132 @@ def is_entry_point(skill: str) -> bool:
     return name in ENTRY_SKILLS or name.startswith("hunt-")
 
 
-def arm(session_id: str, reason: str = "") -> None:
+def arm(session_id: str, reason: str = "", project_dir=None) -> None:
     p = _path(session_id)
     if not p:
         return
-    if p.exists():
-        try:
-            if json.loads(p.read_text()).get("armed"):
-                return  # already armed; keep the original reason/timestamp
-        except Exception:  # noqa: BLE001
-            pass
-    p.write_text(json.dumps({
-        "armed": True,
-        "reason": reason or "hunt entry point",
-        "since": datetime.now(timezone.utc).isoformat(),
-    }))
+    prev = _state(session_id)
+    if not prev.get("armed"):
+        doc = {
+            "armed": True,
+            "reason": reason or "hunt entry point",
+            "since": datetime.now(timezone.utc).isoformat(),
+        }
+        if prev.get("engagement"):
+            doc["engagement"] = prev["engagement"]
+        p.write_text(json.dumps(doc))
+    # already armed: the original reason/timestamp stay; a named engagement still lands
+    if project_dir is not None:
+        remember_engagement(session_id, project_dir)
+
+
+def _state(session_id: str) -> dict:
+    p = _path(session_id)
+    if not p or not p.exists():
+        return {}
+    try:
+        doc = json.loads(p.read_text())
+        return doc if isinstance(doc, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _targets_root() -> Optional[Path]:
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from paths import targets_root  # type: ignore
+        return Path(targets_root()).resolve()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def remember_engagement(session_id: str, project_dir) -> None:
+    """Record which engagement this session is hunting, so a hook can find it again.
+
+    Every gate used to resolve the engagement from the hook's cwd alone, and the cwd of a
+    Claude Code session is wherever the last `cd` left it. Measured 2026-11-20 (session
+    9a2b3aba): while the main thread stood inside the engagement folder the stop gate
+    blocked 66 times, and the moment a `cd` returned it to the repo root the stop gate,
+    the skill gate, the crew gate and the crew cap all resolved no engagement and let
+    everything through; the hunt stopped with three empty slots.
+    """
+    p = _path(session_id)
+    if not p or project_dir is None:
+        return
+    root = _targets_root()
+    try:
+        here = Path(project_dir).resolve()
+        name = str(here.relative_to(root)) if root and root in here.parents else str(here)
+    except Exception:  # noqa: BLE001
+        return
+    doc = _state(session_id)
+    if doc.get("engagement") == name:
+        return
+    doc["engagement"] = name
+    try:
+        p.write_text(json.dumps(doc))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def recorded_engagement(session_id: str) -> Optional[Path]:
+    """The engagement folder this session recorded, if it still exists."""
+    name = str(_state(session_id).get("engagement") or "")
+    if not name:
+        return None
+    cand = Path(name)
+    if not cand.is_absolute():
+        root = _targets_root()
+        if root is None:
+            return None
+        cand = root / name
+    return cand if cand.is_dir() else None
+
+
+def engagement_dir(session_id: str = "", cwd: str = "") -> Optional[Path]:
+    """The engagement a hook should act on: the cwd (or $CBH_PROJECT) first, then the one
+    this session recorded. A cwd hit is recorded, so a later `cd ..` does not lose it."""
+    here = None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from pacing import find_project_dir  # type: ignore
+        here = find_project_dir(Path(cwd) if cwd else None)
+    except Exception:  # noqa: BLE001
+        here = None
+    # A nested program with no profile.json of its own resolves to its platform hub in
+    # find_project_dir; the nearest folder holding scope.md is the engagement.
+    root = _targets_root()
+    if here is not None and root is not None and not (here / "scope.md").is_file():
+        start = Path(cwd).resolve() if cwd else Path.cwd().resolve()
+        for d in [start, *start.parents]:
+            if d == root or root not in d.parents:
+                break
+            if (d / "scope.md").is_file():
+                here = d
+                break
+    if here is not None:
+        remember_engagement(session_id, here)
+        return here
+    return recorded_engagement(session_id)
+
+
+def engagement_in_text(text: str) -> Optional[Path]:
+    """The one engagement a hunting order names ("начни хантить standoff365/acmeshop")."""
+    root = _targets_root()
+    if root is None or not text:
+        return None
+    low = text.lower()
+    found = set()
+    for scope in root.glob("**/scope.md"):
+        eng = scope.parent
+        if "_TEMPLATE" in eng.parts or ".trash" in eng.parts:
+            continue
+        rel = str(eng.relative_to(root)).lower()
+        if rel in low or re.search(rf"(?<![\w.-]){re.escape(eng.name.lower())}(?![\w-])", low):
+            found.add(eng)
+    # "standoff365/acmeshop" also names the hub folder "standoff365"; keep the deepest.
+    found = {e for e in found if not any(e in o.parents for o in found)}
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def disarm(session_id: str) -> None:

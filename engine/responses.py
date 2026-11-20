@@ -37,6 +37,32 @@ from typing import Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 MAX_STORE = int(os.environ.get("CBH_RESPONSE_MAX_BYTES", 256 * 1024))
+# Source a lane will census offline (JS bundles, source maps, JSON route tables) is kept
+# whole up to this size. At 256 KB a 940 KB chunk was stored as a prefix and a worker
+# reported "no list route in the corpus" for routes that sat past the cut (acmeshop
+# viewed-syncer, 2026-11-20; the same trap on rambler 2026-10-23). Bodies are stored once
+# per sha256, so a bundle fetched fifty times still costs one copy.
+MAX_STORE_SOURCE = int(os.environ.get("CBH_RESPONSE_MAX_SOURCE_BYTES", 8 * 1024 * 1024))
+_SOURCE_CT_RE = re.compile(
+    rb"^content-type:[^\r\n]*(?:javascript|ecmascript|json|sourcemap)", re.I | re.M)
+TRUNCATED_MARK = "[bbcurl: truncated"
+
+
+def _short_copy(dest: Path, cap: int, total: int) -> bool:
+    """A stored copy cut at the old cap that this capture can now replace whole."""
+    if cap <= MAX_STORE or total <= MAX_STORE:
+        return False
+    try:
+        with dest.open("rb") as fh:
+            fh.seek(max(0, dest.stat().st_size - 200))
+            return TRUNCATED_MARK.encode() in fh.read()
+    except OSError:
+        return False
+
+
+def store_cap(head: bytes) -> int:
+    """How many body bytes to keep for a response with these headers."""
+    return max(MAX_STORE, MAX_STORE_SOURCE) if _SOURCE_CT_RE.search(head or b"") else MAX_STORE
 READ_CHUNK = 64 * 1024
 
 # Header names whose value never reaches disk. Matched against `-H name: value`.
@@ -253,18 +279,19 @@ def save(engagement: str, body_path: Path, headers_path: Optional[Path] = None,
         d = store_root(engagement, memdir)
         d.mkdir(parents=True, exist_ok=True)
         dest = d / f"{digest}.txt"
-        if not dest.exists():
+        head = b""
+        if headers_path and Path(headers_path).exists():
+            head = Path(headers_path).read_bytes().rstrip() + b"\n\n"
+        if not dest.exists() or _short_copy(dest, store_cap(head), total):
             # The digest identifies the response as the server sent it (hashed over the
             # original bytes above, so dedup and `cbh diff` keep working). What lands on
             # disk is a PII-scrubbed rendering of it: bodies on a telecom program carry
             # subscriber identity, and a corpus file is not the place for it. When the
             # scrub changes anything the file says so, so nobody mistakes the stored text
             # for a byte-exact capture.
-            head = b""
-            if headers_path and Path(headers_path).exists():
-                head = Path(headers_path).read_bytes().rstrip() + b"\n\n"
+            cap = store_cap(head)
             with body_path.open("rb") as src:
-                raw = src.read(MAX_STORE)
+                raw = src.read(cap)
             text = (head + raw).decode("utf-8", errors="replace")
             scrubbed = scrub_text(text)
             with dest.open("wb") as dst:
@@ -272,11 +299,12 @@ def save(engagement: str, body_path: Path, headers_path: Optional[Path] = None,
                     dst.write(b"[bbcurl: identity fields masked before storage - "
                               b"body_sha256 is over the ORIGINAL response]\n\n")
                 dst.write(scrubbed.encode("utf-8", errors="replace"))
-                if total > MAX_STORE:
-                    dst.write(f"\n\n[bbcurl: truncated — stored {MAX_STORE} of {total} bytes]\n"
+                if total > cap:
+                    dst.write(f"\n\n{TRUNCATED_MARK} — stored {cap} of {total} bytes]\n"
                               .encode())
+            out["truncated"] = total > cap
         out["body_stored"] = True
-        out["truncated"] = total > MAX_STORE
+        out.setdefault("truncated", total > MAX_STORE)
     except Exception:  # noqa: BLE001
         pass
     return out

@@ -526,11 +526,18 @@ def untried(project_dir: Path, limit: int = 5) -> List[Dict]:
     out: List[Dict] = []
     for key in [project_dir.name, *_recent_hosts(project_dir.name)]:
         try:
-            got = next_vectors(key, limit) or []
+            got = next_vectors(key, limit * 20) or []
         except Exception:  # noqa: BLE001
             continue
         for v in got:
             v = dict(v)
+            # A cartesian seed (every catalog class times every endpoint, no signal
+            # behind any row) ranks by class impact alone, so the push read
+            # "[rce] /auth/v2/auth/slide-v3" on a login route (acmeshop 2026-11-20).
+            # The rows stay in `cbh vectors next`; the stop gate names only vectors
+            # something actually pointed at.
+            if v.get("origin") == "cartesian":
+                continue
             v.setdefault("host", key)
             out.append(v)
         if len(out) >= limit:

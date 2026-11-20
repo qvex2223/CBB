@@ -80,10 +80,16 @@ def _no_skill_witness() -> bool:
         return os.environ.get("CLAUDECODE") != "1"
 
 
-def _in_engagement() -> bool:
+def _in_engagement(ev: dict | None = None) -> bool:
+    """Inside an engagement by the cwd, or by the one this session recorded.
+
+    The cwd alone turned this gate off whenever a `cd` left the session at the repo
+    root (2026-11-20). `engine/hunt_mode.engagement_dir` remembers the engagement.
+    """
+    ev = ev or {}
     try:
-        from pacing import find_project_dir  # type: ignore
-        return find_project_dir() is not None
+        from hunt_mode import engagement_dir  # type: ignore
+        return engagement_dir(ev.get("session_id", ""), str(ev.get("cwd") or "")) is not None
     except Exception:  # noqa: BLE001
         return False
 
@@ -118,7 +124,7 @@ def main() -> int:
         return _allow()
     if not re.search(r"https?://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0))", cmd):
         return _allow()
-    if not _in_engagement():
+    if not _in_engagement(ev):
         return _allow()
 
     try:

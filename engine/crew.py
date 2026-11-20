@@ -44,6 +44,8 @@ ordinary work too.
 """
 from __future__ import annotations
 
+import time
+
 import argparse
 import json
 import os
@@ -298,6 +300,47 @@ def main(argv=None) -> int:
     for n in p["notes"]:
         print(f"   note: {n}")
     return 0
+
+
+# A worker whose transcript has not moved in this long is not a live lane whatever its
+# meta file says: a killed agent's meta keeps neither `finished` nor `stoppedByUser`
+# (measured 2026-11-13 — two lanes killed at the session's end look exactly like this).
+STALE_WORKER_MINUTES = 20
+
+
+def live_workers(ev: dict) -> list[str]:
+    """The descriptions of this session's workers that are still running.
+
+    Read from the per-agent `*.meta.json` the client writes beside the transcript, which
+    is the only record that says whether a worker ENDED: `finished` after a hand-back,
+    `stoppedByUser` after a kill. A transcript that has not been appended to for
+    STALE_WORKER_MINUTES is treated as ended whatever its meta says, so one crashed lane
+    cannot wedge the crew for the rest of the session.
+    """
+    tp = ev.get("transcript_path") or ""
+    sid = ev.get("session_id") or ""
+    if not tp or not sid:
+        return []
+    subagents = Path(tp).parent / sid / "subagents"
+    if not subagents.is_dir():
+        return []
+    now = time.time()
+    live: list[str] = []
+    for meta_path in sorted(subagents.glob("*.meta.json")):
+        try:
+            meta = json.loads(meta_path.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if meta.get("finished") or meta.get("stoppedByUser"):
+            continue
+        jsonl = meta_path.with_name(meta_path.name.replace(".meta.json", ".jsonl"))
+        try:
+            if (now - jsonl.stat().st_mtime) > STALE_WORKER_MINUTES * 60:
+                continue
+        except OSError:
+            continue
+        live.append(str(meta.get("description") or meta_path.stem)[:60])
+    return live
 
 
 if __name__ == "__main__":

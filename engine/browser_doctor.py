@@ -281,6 +281,8 @@ def _engine(mcp_env: dict) -> str:
 def _engagement_dir(program: str) -> Path | None:
     """The engagement folder for `program`, or the one this cwd is inside."""
     import lead_queue  # type: ignore
+    if program and Path(program).is_absolute() and (Path(program) / "scope.md").is_file():
+        return Path(program)
     if program:
         return lead_queue.resolve_engagement(program)
     from pacing import Engagement  # type: ignore
@@ -290,7 +292,9 @@ def _engagement_dir(program: str) -> Path | None:
     return lead_queue.resolve_engagement(os.environ.get("CBH_PROJECT", ""))
 
 
-def login(program: str, url: str, cookie: str, port: int, wait_min: int) -> int:
+def login(program: str, url: str, cookie: str, port: int, wait_min: int,
+          profile: Path | None = None, state: Path | None = None,
+          account: str = "") -> int:
     """Open a HEADED browser on the engagement's own profile so the operator can log in.
 
     The agent never sees the password: it picks the URL, the operator types into the
@@ -322,8 +326,12 @@ def login(program: str, url: str, cookie: str, port: int, wait_min: int) -> int:
     # Not os.environ: the engine lives in .mcp.json's env for the playwright server,
     # so a login typed in a shell that never exported it would land in the chromium
     # profile dir while the hunting lane reads browser-profile-<engine>.
-    profile = eng / browser_state.profile_dir_name(_engine(mcp_server_env()))
-    state = eng / "browser-state.json"
+    if account:
+        # One profile per account (engine/accounts.py), remembered in identity.json.
+        import accounts  # type: ignore
+        return accounts.login(eng, account, url, cookie, port=port, wait_min=wait_min)
+    profile = profile or eng / browser_state.profile_dir_name(_engine(mcp_server_env()))
+    state = state or eng / "browser-state.json"
     script = REPO / "scripts" / "operator-login.mjs"
     # The engine travels WITH the call: the operator's shell usually never exported it,
     # and the script must open the same engine whose profile dir we just resolved.
@@ -352,14 +360,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cookie", default="", help="login: session cookie to wait for")
     ap.add_argument("--port", type=int, default=9222, help="login: CDP port")
     ap.add_argument("--wait", type=int, default=15, help="login: minutes to wait")
+    ap.add_argument("--account", default="",
+                    help="login: this account's own profile (engine/accounts.py), e.g. buyer2")
     args = ap.parse_args(argv)
 
     if args.command == "login":
         if not args.url:
             print("browser login: --url is required", file=sys.stderr)
             return 2
-        return login(args.program, args.url, args.cookie or "refresh_token",
-                     args.port, args.wait)
+        # An account remembers its own session cookie; the default is only for the
+        # engagement-wide profile.
+        return login(args.program, args.url,
+                     args.cookie or ("" if args.account else "refresh_token"),
+                     args.port, args.wait, account=args.account)
 
     if args.command == "hint":
         from browser_hints import hint_for  # type: ignore

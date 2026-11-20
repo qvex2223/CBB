@@ -34,6 +34,18 @@ def _allow() -> int:
     return 0
 
 
+def crew_is_full(ev: dict, project: Path) -> bool:
+    try:
+        import crew  # type: ignore
+        live = crew.live_workers(ev)
+        if not live:
+            return False
+        cap = int(crew.plan(start=str(project)).get("agents") or 0)
+        return cap > 0 and len(live) >= cap
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def main() -> int:
     try:
         ev = json.loads(sys.stdin.read() or "{}")
@@ -51,12 +63,24 @@ def main() -> int:
         return _allow()
 
     try:
-        from pacing import find_project_dir  # type: ignore
+        from hunt_mode import engagement_dir  # type: ignore
         import stop_gate as sg  # type: ignore
     except Exception:  # noqa: BLE001
         return _allow()
 
-    project = find_project_dir()
+    # The engagement comes from the cwd OR the one this session recorded. The cwd alone
+    # let the gate wave a hunt through whenever a `cd` had left the main thread at the
+    # repo root (2026-11-20: three empty slots, four questions to the operator).
+    project = engagement_dir(session_id, str(ev.get("cwd") or ""))
+
+    # A FULL crew: the orchestrator has nothing to dispatch until a worker hands back,
+    # and the hand-back wakes the session by itself. Blocking here only buys a turn
+    # that says "still waiting" — measured 2026-11-20: 35 such turns, 12.3M input
+    # tokens, and a context compaction 46 minutes into the hunt. Not counted as a
+    # block. A crew with a free slot is still pushed: that slot is the next vector.
+    if project is not None and crew_is_full(ev, project):
+        return _allow()
+
     verdict = sg.assess(project, since)
     if verdict["allow"]:
         return _allow()

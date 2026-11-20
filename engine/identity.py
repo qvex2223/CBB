@@ -261,7 +261,37 @@ def storage_state_for(start: Path | None = None) -> Path | None:
         return None
     if eng.profile.get("browser_session_reuse") is False:
         return None
+    acct = browser_account_paths(eng)
+    if acct:
+        return acct["state"]
     return storage_state_path(eng)
+
+
+def browser_account_paths(eng: Engagement) -> dict | None:
+    """The account the browser lane opens: $CBH_BROWSER_ACCOUNT, else identity.json's
+    `browser_account` (`cbh accounts use <name>`). None = the engagement-wide profile."""
+    try:
+        import accounts  # type: ignore
+        project = Path(eng.project_dir)
+        name = (os.environ.get(accounts.ACCOUNT_ENV) or "").strip().lower() \
+            or accounts.default_account(project)
+        if not name or name not in accounts.registry(project):
+            return None
+        return accounts.paths(project, name)
+    except Exception:  # noqa: BLE001 - never break a browser launch over this
+        return None
+
+
+def browser_profile_for(start: Path | None = None) -> Path | None:
+    """The profile dir of the selected account, or None for the engagement-wide one."""
+    try:
+        eng = Engagement.detect(start)
+    except Exception:  # noqa: BLE001
+        return None
+    if eng.project_dir is None or eng.profile.get("browser_session_reuse") is False:
+        return None
+    acct = browser_account_paths(eng)
+    return acct["profile"] if acct else None
 
 
 def note_storage_state(eng: Engagement, identity: dict | None = None) -> dict:
@@ -349,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
                                "(what Playwright loads and saves; empty if none applies)")
     p_ss.add_argument("--exists", action="store_true",
                       help="exit 1 when the file is not there yet")
+    p_ss.add_argument("--with-profile", action="store_true",
+                      help="second line: the selected account's profile dir (cbh accounts)")
     args = ap.parse_args(argv)
 
     if args.command == "storage-state":
@@ -357,6 +389,10 @@ def main(argv: list[str] | None = None) -> int:
             print("")
             return 1
         print(path)
+        if args.with_profile:
+            prof = browser_profile_for()
+            if prof is not None:
+                print(prof)
         if args.exists and not path.is_file():
             return 1
         return 0

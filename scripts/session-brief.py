@@ -133,6 +133,16 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         lines.append(f"(project state unreadable: {e})")
 
+    # The accounts the operator handed over earlier, each with its own browser profile
+    # (engine/accounts.py). Without this line a new session re-asks for logins it has.
+    try:
+        import accounts  # type: ignore
+        al = accounts.summary_line(project)
+        if al:
+            lines.append(al)
+    except Exception:  # noqa: BLE001
+        pass
+
     # Work only the operator can finish (a passing report, an approval) is the cheapest
     # payout there is, and it sat unseen for two days on ledger (2026-10-20).
     try:

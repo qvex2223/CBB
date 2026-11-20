@@ -52,6 +52,54 @@ class Corpus(unittest.TestCase):
         self.assertLess(len(stored), len(big))
         self.assertIn(b"truncated", stored)
 
+    def _headers(self, ctype: str) -> Path:
+        p = Path(self.tmp.name) / "headers.txt"
+        p.write_bytes(f"HTTP/2 200\r\ncontent-type: {ctype}\r\n".encode())
+        return p
+
+    def test_a_js_bundle_past_the_old_cap_is_stored_whole(self):
+        # 2026-11-20: a 940 KB chunk was kept as a 256 KB prefix and a worker reported
+        # "no list route in the corpus" for routes that sat past the cut.
+        big = b"var a=1;\n" * ((responses.MAX_STORE // 9) + 5000) + b'"/viewed-syncer/api/v1"'
+        out = responses.save("t", self._body(big), self._headers("application/javascript"),
+                             memdir=self.mem)
+        self.assertFalse(out["truncated"])
+        stored = (self.mem / "responses" / "t" / f"{out['body_sha256']}.txt").read_bytes()
+        self.assertIn(b"/viewed-syncer/api/v1", stored)
+
+    def test_html_keeps_the_old_cap(self):
+        big = b"<p>" * (responses.MAX_STORE // 3 + 100)
+        out = responses.save("t", self._body(big), self._headers("text/html"),
+                             memdir=self.mem)
+        self.assertTrue(out["truncated"])
+
+    def test_a_refetch_replaces_a_copy_cut_at_the_old_cap(self):
+        big = b"x=1;" * (responses.MAX_STORE // 4 + 1000)
+        first = responses.save("t", self._body(big), memdir=self.mem)   # no headers: cut
+        self.assertTrue(first["truncated"])
+        again = responses.save("t", self._body(big), self._headers("text/javascript"),
+                               memdir=self.mem)
+        self.assertFalse(again["truncated"])
+        stored = (self.mem / "responses" / "t" / f"{again['body_sha256']}.txt").read_bytes()
+        self.assertNotIn(responses.TRUNCATED_MARK.encode(), stored)
+        self.assertGreater(len(stored), len(big))
+
+    def test_reading_a_cut_copy_draws_a_warning(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("hunt_nudge",
+                                                      ROOT / "scripts" / "hunt-nudge.py")
+        nudge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nudge)
+        big = b"A" * (responses.MAX_STORE + 100)
+        out = responses.save("t", self._body(big), memdir=self.mem)
+        path = self.mem / "responses" / "t" / f"{out['body_sha256']}.txt"
+        hits = nudge.truncated_corpus_reads(f"grep -o '/api/[a-z]*' {path} | sort -u")
+        self.assertEqual(1, len(hits))
+        self.assertEqual(len(big), hits[0]["total"])
+        whole = responses.save("t", self._body(b'{"a":1}'), memdir=self.mem)
+        whole_path = self.mem / "responses" / "t" / f"{whole['body_sha256']}.txt"
+        self.assertEqual([], nudge.truncated_corpus_reads(f"cat {whole_path}"))
+
     def test_credentials_never_reach_disk(self):
         argv = ["-H", "Authorization: Bearer LIVE-TOKEN", "-H", "Accept: */*",
                 "-u", "user:pass", "-b", "session=abc", "https://x/api"]
