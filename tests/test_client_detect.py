@@ -118,7 +118,7 @@ class Detect(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}, clear=True):
             self.assertEqual(client.detect(), "claude")
             row = client.profile("claude")
-            self.assertEqual(row["crew"], 3)
+            self.assertEqual(row["crew"], 6)
             self.assertFalse(row["orchestrator_may_send"])
 
     def test_unknown_client_falls_back_to_generic(self):

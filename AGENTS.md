@@ -66,7 +66,7 @@ source. Detection: `CBH_AGENT=claude` wins, else the client's own env
 
 | | Claude Code | any other client (`generic`) |
 |---|---|---|
-| crew | 3 concurrent workers | 6 concurrent workers |
+| crew | 6 concurrent workers at a full plan, fewer as the plan runs out (`cbh crew`) | 6 concurrent workers |
 | may the main thread send? | **no** — you plan and merge, workers fire (`crew-gate` enforces it) | **yes** — you send, and so do your subagents |
 | gates | PreToolUse hooks live (`crew-gate`, `skill-gate`, `agent-gate`) | no hooks; scope and pacing bind through `bbcurl` and whatever wrapper that client has |
 | skills | `Skill("hunt-xss")` | read `skills/hunt-xss/SKILL.md` as a file |
@@ -84,10 +84,11 @@ pacing to make a fan-out faster.
 | Mechanism | What it does |
 |---|---|
 | `engine/client.py` (`cbh client`) | The one client-capability table; every detector delegates to it. |
-| `engine/scope.py` (`/scope`, `--resolve`, `--whois`) | Default-deny scope gate; netblock programs require DNS resolution into declared ranges. `UNVERIFIED` ≠ approved. `--selftest` after edits. |
+| `engine/scope.py` (`/scope`, `--resolve`, `--whois`) | Default-deny scope gate; netblock programs require DNS resolution into declared ranges. `UNVERIFIED` ≠ approved. A program that publishes names and netblocks as SEPARATE assets (the domain does not live in the ranges) declares `<!-- scope-mode: independent-assets -->` in its `scope.md` — then a name passes on its name rule and an address on its range; without the line the netblocks resolve-gate every name. `--selftest` after edits. |
 | `engine/pacing.py` + `Targets/<name>/profile.json` | Global per-engagement request budget (`min_interval_seconds`, `max_concurrency`, `required_headers`, `required_cookie` — a mandated cookie CANNOT be a required header: `-H "Cookie:"` replaces what `-b` sent and drops the lane's jar), `flock`'d across processes. Change numbers in `profile.json`, not prose. No profile → 10 s default. |
 | `scripts/bbcurl` | curl with scope check, pacing, mandatory headers, audit, response corpus. `--bb-dry-run`, `--resolve`/`--connect-to` supported (scope checked on the pinned address). `--bb-caido` routes a proof request through Caido (refuses if Caido is down or a pin would not hold; `docs/caido.md`). Don't use `-o /dev/stdout` (deadlocks). |
 | `scripts/bbscan sqlmap …` / `bbscan nmap …` | Gated wrapper for tools that send their own traffic. Details `docs/bbscan.md`. |
+| `scripts/browser-run` | Account-aware browser lane that needs NO `/mcp` reconnect: `--account <name>` picks the profile per RUN, so one lane can drive buyer1 then buyer2 (a two-identity arm). Every navigation and `evaluate` goes through `scripts/mcp-gate.py` — scope, pacing, audit — and a gate that cannot answer is a refusal. `--isolated` for an unauthenticated render; an account lane refuses a busy profile instead of silently going logged-out. `docs/browser-run.md`. |
 | `engine/poc_runtime.py` (`/poc-run`) | Fires a PoC spec, captures redirect chain + `Set-Cookie`, judges in code, writes `.result.json`. Multi-step `steps` with captures. A followed redirect without `final_url_contains`/`no_redirect` → INCONCLUSIVE. |
 | `engine/evidence.py` (`cbh evidence`, `cbh triage`) | DEMONSTRATED / MISMATCH / NOT-PROVEN / NO-EVIDENCE / WIRE-UNPROVEN / CLASS-UNPROVEN / REFUTED from artifacts, not wording. |
 | `engine/class_proof.py` | The oracle a class needs: execution for XSS, a delay or DB output for SQLi, an OOB hit for SSRF/XXE, two identities for IDOR. |
@@ -233,6 +234,22 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   `"autonomy": {"unpark": ["human-inbox"]}` in `profile.json`. Measured 2026-11-14: 431 parked files,
   ~11 on the floor, 36 of acmeshop' 74 parked for being a POST — `cbh autonomy --reclassify <eng>
   --reopen` puts the fireable ones back in the queue.
+- **A question to the operator is asked once and never blocks a slot** (operator, 2026-11-21: "он
+  как то вообще не автономно работает все время меня что то просит"). Measured that session
+  (two engagements in one session): the same four-to-five-item question list ended seven progress reports
+  in a row, slots were held empty "until the answer", "until the quota resets" and "for the
+  scout's leads", and the operator had to say "сам удаляй" and "создай папку сам". So:
+  - Ask in ONE message, name what each answer unlocks, park those items (`**Park:** human-inbox`),
+    and do not repeat the list in later reports. The queue keeps moving meanwhile.
+  - When you can offer a choice, take the autonomous option yourself: a login wall is answered by
+    opening the account window (`cbh accounts login`), not by asking which way to go.
+  - A lane deletes what it created on our own accounts (test apps, chats, communities, files,
+    letters) and confirms by reading back. Cleanup is never handed to the operator. Every created
+    object goes into `cbh cleanup add` when it exists; what a lane could not delete stays open
+    there, shows on the brief's and the stop gate's `CLEANUP` line, and `cbh cleanup brief <eng>`
+    is the cleanup lane (agent-gate lets it through on a closed lead).
+  - The plan quota is already in the crew cap (`cbh crew`). Do not hold a slot for the reset.
+  - A free slot with no lead takes a census scout now, not after another lane hands back.
 - **Arming:** a plain hunting order ("начни хантить X", "start hunting") arms analysis mode
   (`scripts/hunt-arm.py` under Claude Code, `cbh hunt-start` elsewhere); "стоп охота" /
   "stop hunting" disarms. Questions never arm it.
@@ -263,7 +280,12 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   `hunt-memory/audit.jsonl` before believing it died at the target.
 - **Browser** work (forms, SPA flows, rendered content) is done by the agent through Playwright MCP,
   with a persistent per-engagement profile at `Targets/<name>/browser-profile/` (start inside the
-  engagement folder or set `CBH_PROJECT`). Don't ask the operator to open pages. **One browser per
+  engagement folder or set `CBH_PROJECT`). **An authenticated lane, or one needing a second identity,
+  uses `scripts/browser-run --account <name> --task <file.mjs>` instead** (`docs/browser-run.md`): the
+  MCP server binds its profile at start, so `cbh accounts use` there waits for an operator `/mcp`
+  reconnect, while the runner takes the account as an argument and a worker can switch identities
+  inside one lane. It is gated by the same `scripts/mcp-gate.py`, so scope, pacing and the audit row
+  apply exactly as they do to an MCP call. Don't ask the operator to open pages. **One browser per
   profile, so ONE browser lane per engagement at a time** (`runtime/browser-lock.mjs`); the rest of
   the crew fires `bbcurl`. An unauthenticated render may run concurrently with
   `CBH_PLAYWRIGHT_ISOLATED=1`. Never call `browser_tabs {"action":"list"}` to find your own tab —

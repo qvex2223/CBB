@@ -242,6 +242,31 @@ def storage_state_path(eng: Engagement) -> Path:
     return eng.project_dir / STORAGE_STATE_FILE
 
 
+def _session_engagement(start: Path | None = None) -> Engagement:
+    """The engagement for a browser launch: cwd/$CBH_PROJECT, else the one this Claude
+    Code session is hunting (`CLAUDE_CODE_SESSION_ID`, recorded by hunt-arm), else the
+    engagement armed most recently on this box (hunt_mode.last_engagement, < 24 h).
+
+    The MCP server starts with the session, before any hunt is armed, and Claude Code is
+    launched from the repo root; resolving by cwd alone left every such browser lane
+    `--isolated` and logged out (2026-11-20: `cbh accounts use <account>` had no
+    effect, even after `/mcp`).
+    """
+    eng = Engagement.detect(start)
+    if eng.project_dir is not None:
+        return eng
+    try:
+        import hunt_mode  # type: ignore
+        found = hunt_mode.engagement_dir(os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "")
+        if found is None:
+            found = hunt_mode.last_engagement()
+        if found is not None:
+            return Engagement(found)
+    except Exception:  # noqa: BLE001 - never break a browser launch over this
+        pass
+    return eng
+
+
 def storage_state_for(start: Path | None = None) -> Path | None:
     """The path to hand Playwright, or None when there is no engagement.
 
@@ -254,7 +279,7 @@ def storage_state_for(start: Path | None = None) -> Path | None:
     exit, so naming a not-yet-existing path is how the first session saves one.
     """
     try:
-        eng = Engagement.detect(start)
+        eng = _session_engagement(start)
     except Exception:  # noqa: BLE001 - never break a browser launch over this
         return None
     if eng.project_dir is None:
@@ -285,7 +310,7 @@ def browser_account_paths(eng: Engagement) -> dict | None:
 def browser_profile_for(start: Path | None = None) -> Path | None:
     """The profile dir of the selected account, or None for the engagement-wide one."""
     try:
-        eng = Engagement.detect(start)
+        eng = _session_engagement(start)
     except Exception:  # noqa: BLE001
         return None
     if eng.project_dir is None or eng.profile.get("browser_session_reuse") is False:

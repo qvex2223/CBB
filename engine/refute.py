@@ -305,6 +305,29 @@ URL_RE = re.compile(r"https?://[^\s`'\"<>)\]}|]+")
 CLAIM_AUTH_MARKERS = ("bearer ", "authorization:", "cookie:", "access_token",
                       "session cookie", "logged in", "own account", "aimsid",
                       "x-api-key", "credential")
+# ... but those same words appear in a write-up whose claim is that an UNAUTHENTICATED
+# request steals a credential. There the words name the attack's OBJECT, not an
+# authenticated step, and the hold below can never clear: the spec correctly carries no
+# credential, so `credentials-removed` is skipped as "nothing to strip", and adding a
+# credential to clear the hold would make that control pass BY CONSTRUCTION, which is a
+# fake KILL (the trap behind the operator directive of 2026-11-12). Measured on
+# a live engagement 2026-11-25: a token-theft claim sat at INCOMPLETE with no arm in
+# existence that could move it, and the engagement-wide confirm-first banner rode on it.
+CLAIM_UNAUTH_RE = re.compile(
+    r"unauthenticated|no session|without (?:a )?(?:session|login|credential)|"
+    r"no credential|not logged in|zero[- ]click|"
+    r"\u0431\u0435\u0437 \u0430\u0443\u0442\u0435\u043d\u0442\u0438\u0444\u0438\u043a\u0430\u0446\u0438\u0438|"
+    r"\u0431\u0435\u0437 \u0430\u0432\u0442\u043e\u0440\u0438\u0437\u0430\u0446\u0438\u0438", re.I)
+# Of those markers, the ones that can only describe a step the write-up says IT performs.
+# An object word (`access_token`, `credential`, `session cookie`, `bearer `) appears in any
+# token-theft claim and says nothing about whether the PoC was authenticated.
+CLAIM_AUTH_STEP_MARKERS = ("authorization:", "cookie:", "logged in", "own account",
+                           "aimsid", "x-api-key")
+CLAIM_THEFT_RE = re.compile(
+    r"(steal|stolen|steals|theft|exfiltrat\w*|collect\w*|harvest\w*|leak\w*|read|"
+    r"\u043a\u0440\u0430\u0434\w*|\u043f\u043e\u0445\u0438\u0449\w*|\u0447\u0438\u0442\u0430\w*|\u0441\u043e\u0431\u0438\u0440\u0430\w*|\u0443\u0442\u0435\u043a\w*|\u0443\u0433\u043e\u043d\w*)"
+    r"[^.\n]{0,60}?(access[_ ]?token|refresh[_ ]?token|bearer|credential|session cookie|"
+    r"\bjwt\b|\u0442\u043e\u043a\u0435\u043d)", re.I)
 
 
 def _claim_doc(target: Path) -> Optional[Path]:
@@ -413,6 +436,27 @@ def claim_coverage(target: Path, spec: Dict, controls: Optional[List[Dict]] = No
         return {"checked": False, "doc": doc.name,
                 "reason": f"{doc.name} declares no `**Vulnerable URL:**` line to compare against"}
     fired = _spec_urls(spec)
+    # A finding often keeps one spec per hop — `finding.poc.json` for the sink and
+    # `refutations/hop/<name>.poc.json` for the navigation that carries the claim. Grading
+    # a single spec then reports a hop as untested while the spec that fires it sits in the
+    # same folder, and the SURVIVED verdict is downgraded for a gap that does not exist
+    # (measured on a live engagement 2026-11-25: coverage read 0/1 with the hop's own
+    # spec one directory away). Sibling specs count, and only inside this finding's own
+    # folder — a spec from another finding would make the verdict unattributable, which is
+    # the same reason `find_spec` and `_claim_doc` are confined to it.
+    siblings = []
+    base = target if target.is_dir() else target.parent
+    for other in sorted(base.rglob("*.poc.json")):
+        try:
+            if other.resolve() == target.resolve():
+                continue
+            extra = _spec_urls(json.loads(other.read_text(encoding="utf-8", errors="replace")))
+        except (OSError, ValueError):
+            continue
+        new = [u for u in extra if u not in fired]
+        if new:
+            fired = fired + new
+            siblings.append(other.name)
     untested = []
     for hop in claim:
         if any(f == hop or f.startswith(hop + "/") or hop.startswith(f + "/") for f in fired):
@@ -428,6 +472,29 @@ def claim_coverage(target: Path, spec: Dict, controls: Optional[List[Dict]] = No
         for k in src)
     creds_skipped = any(c.get("name") == "credentials-removed" and not c.get("runnable")
                         for c in (controls or []))
+    # Does the write-up describe authenticated STEPS, or a credential as the thing the
+    # attack takes? In the second case the credential words are the claim's object and the
+    # authenticated-arm hold is unfalsifiable, so it is recorded as vacuous instead of
+    # holding the verdict for ever.
+    # Does the write-up describe authenticated STEPS, or only a credential as the thing the
+    # attack takes? Two conditions must BOTH hold before the authenticated-arm hold is
+    # written off, because this guard exists to catch a real unattacked arm:
+    #   1. the write-up declares its own claim unauthenticated, and
+    #   2. none of its credential words is a STEP marker — "logged in", "own account", an
+    #      `Authorization:`/`Cookie:` header it says IT sends — but only object words like
+    #      `access_token`, which a theft claim cannot avoid using.
+    # The theft phrasing alone is NOT enough: one engagement's consent finding says
+    # the issued token "sends and reads mail" while its own steps DO carry a Bearer, and
+    # that is the finding this guard was written for. Checked 2026-11-25 against every spec
+    # on disk: the hold stays on that claim and lifts on the unauthenticated one.
+    step_markers = [m for m in auth_markers if m in CLAIM_AUTH_STEP_MARKERS]
+    vacuous_reason = ""
+    if auth_markers and not spec_has_auth and creds_skipped and not step_markers:
+        if CLAIM_UNAUTH_RE.search(text):
+            vacuous_reason = ("the write-up declares the claim unauthenticated and its "
+                              "credential words name what the attack STEALS, so there is no "
+                              "credential of ours to strip")
+    auth_hold_vacuous = bool(vacuous_reason)
     return {
         "checked": True,
         "doc": doc.name,
@@ -438,8 +505,15 @@ def claim_coverage(target: Path, spec: Dict, controls: Optional[List[Dict]] = No
         # credential, and the credential control was therefore skipped as "nothing
         # to strip". That skip reason is about the SPEC and reads as a statement
         # about the FINDING, which is how an authorization claim goes unexamined.
-        "auth_claim_unrefuted": bool(auth_markers and not spec_has_auth and creds_skipped),
+        "auth_claim_unrefuted": bool(auth_markers and not spec_has_auth and creds_skipped
+                                     and not auth_hold_vacuous),
         "auth_markers": auth_markers,
+        # Stated, never silent: an arm that cannot be fired without passing by construction
+        # is not evidence for the finding either. A reader must see that it was not run and
+        # why, so it can never be mistaken for a control that was overturned.
+        "auth_claim_vacuous": auth_hold_vacuous,
+        "auth_vacuous_reason": vacuous_reason,
+        "fired_from_siblings": siblings,
     }
 
 
@@ -482,6 +556,14 @@ def judge(results: List[Dict], skipped: List[Dict], corpus: Optional[Dict],
                 f"({', '.join(cov.get('auth_markers') or [])[:80]}) but the refuted spec "
                 "carries no credential, so `credentials-removed` was skipped as "
                 "'nothing to strip' — that is a fact about this spec, not about the finding")
+        if cov.get("auth_claim_vacuous"):
+            # Not a reason: a note. It changes no verdict, and it exists so the skip is
+            # never read as a control that fired and failed to kill anything.
+            why = (why + (" " if why else "")
+                   + "`credentials-removed` was NOT run and cannot be: "
+                   + str(cov.get("auth_vacuous_reason") or "")
+                   + ", and attaching a credential to run it would make that control pass "
+                     "by construction. Treat that arm as unfired, not as overturned.")
         if reasons:
             verdict = INCOMPLETE
             why = ("the controls that fired did not reach the claim: " + "; ".join(reasons)

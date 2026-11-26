@@ -483,10 +483,25 @@ def main() -> int:
         broker = RequestBroker.detect(source=f"mcp:{server}/{name}")
     except Exception:  # noqa: BLE001
         return _allow()
-    # A client launched outside Targets/<program>/: find the engagement by the request's own
-    # URL, so the browser keeps working from the repo root while every gate still applies
-    # (scope, pacing, mandatory headers, audit). Ambiguous or unmatched = stays blocked.
-    if broker.engagement.project_dir is None and _strict_client():
+    # A session launched outside Targets/<program>/ (the repo root is the recommended place
+    # to start Claude Code, for its memory and settings): the engagement this session is
+    # hunting, else the one whose scope admits the request's own URL. Every gate then
+    # applies (scope, pacing, mandatory headers, audit). Until 2026-11-20 this ran for
+    # non-Claude clients only, so under Claude Code from the repo root a browser call to a
+    # target went through the "lab work stays free" branch below: ungated and unaudited.
+    if broker.engagement.project_dir is None:
+        eng_dir = None
+        try:
+            from hunt_mode import engagement_dir  # type: ignore
+            eng_dir = engagement_dir(str(ev.get("session_id") or ""), str(ev.get("cwd") or ""))
+        except Exception:  # noqa: BLE001
+            eng_dir = None
+        if eng_dir is not None:
+            try:
+                broker = RequestBroker.detect(start=eng_dir, source=f"mcp:{server}/{name}")
+            except Exception:  # noqa: BLE001
+                pass
+    if broker.engagement.project_dir is None:
         eng_dir = _engagement_for(_first_url(server, name, ti))
         if eng_dir is not None:
             try:

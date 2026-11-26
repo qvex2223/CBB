@@ -69,6 +69,17 @@ READ_CHUNK = 64 * 1024
 SECRET_HEADER_RE = re.compile(
     r"^(authorization|cookie|set-cookie|proxy-authorization|x-api-key|x-auth-token|"
     r"x-access-token|x-csrf-token|api-key|token|secret|x-session|session|"
+    # Any name that STARTS with "authoriz" is a credential header whatever follows it.
+    # A versioned `Authoriz...`-suffixed name is what one engagement's whole API tier
+    # authenticates with; it matched nothing above, and it carries a bare JWT with no
+    # `Bearer ` prefix for `_BEARER_RE` to catch — so on 2026-11-25 a live API
+    # token sat in cleartext on 20 lines of hunt-memory/audit.jsonl.
+    r"authoriz[a-z0-9_-]*|"
+    # A validation / signing key is a credential too: one engagement's `...-validation-key`
+    # is apex-scoped, Secure and NOT HttpOnly, and it is half of what opens that tier.
+    r"[a-z0-9_-]*validation[_-]key|[a-z0-9_-]*signing[_-]key|"
+    # The `-token` suffix rule below misses the underscore spelling (`x_wbaas_token`).
+    r"[a-z0-9_-]+_tokens?|"
     # any header whose name ends in -token or -tokens is a credential by convention
     # (bm-id-token on univer.bluemart.example reached audit.jsonl verbatim before this, 2026-10-16;
     # the plural was still uncovered, and `bmid-auth-tokens` is a real header on this
@@ -123,6 +134,14 @@ _SECRET_TOKEN_RE = re.compile(
     r"([A-Za-z0-9_\-]{14,})")
 _BEARER_RE = re.compile(
     r"(?i)(bearer\s+)([A-Za-z0-9._\-]{6})([A-Za-z0-9._\-]{14,})")
+# A BARE JWT, with no `Bearer ` prefix and under any key or none at all. Both rules above
+# need something in front of the secret — a vendor prefix or the word `bearer` — so a token
+# sent as `Authoriz<v>: eyJ...`, or quoted in a note, walked past every layer (measured
+# 2026-11-25). Three base64url segments after a `eyJ` header is a JWT and nothing else.
+# A short prefix survives so the owner can tell WHICH token to rotate; the rest does not.
+_JWT_RE = re.compile(
+    r"(?<![A-Za-z0-9_\-])(eyJ[A-Za-z0-9_\-]{4})([A-Za-z0-9_\-]{6,})"
+    r"\.([A-Za-z0-9_\-]{6,})\.([A-Za-z0-9_\-]{6,})")
 
 # Token-bearing JSON keys in a RESPONSE BODY. The patterns above only ever matched a
 # header name, a `Bearer ` prefix, or a known vendor prefix (`sk-`, `ghp_`, ...), so an
@@ -132,9 +151,13 @@ _BEARER_RE = re.compile(
 # ~90 days, landed in hunt-memory/responses/ unmasked on 2026-10-09 while proving the
 # a fintech engagement MCP scope-inflation finding. The key survives so the shape of the response
 # is still readable; the value does not.
+# A vendor prefix on the key (`vk_access_token`, `superapp_token`, `silent_token`) walked past
+# the exact-key list: a vendor superapp bridge endpoint returned a live access token in
+# clear in 7 corpus files on 2026-11-20 (found by a refuter, redacted by hand). Any key ENDING
+# in one of these names is now masked.
 _TOKEN_JSON_RE = re.compile(
-    r"(?i)(\"(?:access_token|refresh_token|id_token|session_token|auth_token|"
-    r"client_secret|authorization_code)\"\s*:\s*)(\"[^\"]*\"|-?\d+)")
+    r"(?i)(\"(?:[a-z0-9]{1,24}_)?(?:access_token|refresh_token|id_token|session_token|auth_token|"
+    r"superapp_token|silent_token|client_secret|authorization_code)\"\s*:\s*)(\"[^\"]*\"|-?\d+)")
 
 # Token-bearing keys in a QUERY STRING. `_TOKEN_JSON_RE` above only matches a JSON body and
 # `_PII_QUERY_RE`'s key set has no `token`, so a credential carried as a URL parameter walked
@@ -220,6 +243,10 @@ def scrub_text(text: str) -> str:
     out = _BEARER_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}<redacted-{len(m.group(2)) + len(m.group(3))}-chars>",
         out)
+    # Last layer, after the prefixed rules: a bare JWT under any key or none.
+    out = _JWT_RE.sub(
+        lambda m: (f"{m.group(1)}<redacted-jwt-"
+                   f"{len(m.group(2)) + len(m.group(3)) + len(m.group(4)) + 2}-chars>"), out)
     return out
 
 

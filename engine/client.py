@@ -48,7 +48,9 @@ PROFILES: dict[str, dict] = {
     "claude": {
         "client": "claude",
         "label": "Claude Code",
-        "crew": 3,
+        # 6 at a full plan, walked down by the quota ladder in engine/crew.py
+        # (operator directive 2026-11-20; was 3).
+        "crew": 6,
         "orchestrator_may_send": False,
         "gates_enforced": True,
         "stop_hook": True,

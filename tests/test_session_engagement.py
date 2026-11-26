@@ -41,12 +41,20 @@ class _Sandbox(unittest.TestCase):
         self.sid = "sess-eng-test"
         self.env = dict(os.environ, CBH_TARGETS_ROOT=str(self.targets),
                         CBH_MEMORY_DIR=str(self.mem), CBH_AGENT="claude",
-                        CBH_CAIDO_AUTOSTART="off")
+                        CBH_CAIDO_AUTOSTART="off",
+                        CBH_CLAUDE_RL_CACHE=str(root / "rl.json"))
+        self._quota(100)
         for k in ("CBH_PROJECT", "CBH_HUNT_MODE", "CBH_HUNT_ARM"):
             self.env.pop(k, None)
         self.transcript = root / "projects" / f"{self.sid}.jsonl"
         self.transcript.parent.mkdir(parents=True)
         self.transcript.write_text("")
+
+    def _quota(self, left: float) -> None:
+        """Pin the plan counters: the real statusline cache must not decide a test."""
+        Path(self.env["CBH_CLAUDE_RL_CACHE"]).write_text(json.dumps({"rate_limits": {
+            "five_hour": {"used_percentage": 100 - left, "resets_at": time.time() + 3600},
+            "seven_day": {"used_percentage": 100 - left, "resets_at": time.time() + 86400}}}))
 
     def _hook(self, script: str, payload: dict, cwd: Path) -> subprocess.CompletedProcess:
         payload = dict({"session_id": self.sid, "transcript_path": str(self.transcript),
@@ -199,6 +207,134 @@ class TheStopGateNamesOnlyVectorsWithASignal(unittest.TestCase):
             self.assertEqual(["idor"], [v["class"] for v in got])
             self.assertEqual(3, len(V.next_vectors("prog", 10, memdir=mem)),
                              "the ledger itself still serves every row")
+
+
+class AnIdlePushStandsDown(_Sandbox):
+    """2026-11-20: 20 blocks in a row answered "жду", then a 74-minute Bash wait."""
+
+    def setUp(self):
+        super().setUp()
+        self._py("import sys; sys.path.insert(0, %r); import hunt_mode as h;"
+                 "h.arm(%r, 'test', project_dir=%r)"
+                 % (str(REPO / "engine"), self.sid, str(self.eng)))
+
+    def _stop(self) -> str:
+        r = self._hook("hunt-stop-gate.py", {"hook_event_name": "Stop"}, self.outside)
+        self.assertEqual(0, r.returncode, r.stderr)
+        out = r.stdout.strip()
+        return json.loads(out).get("decision") or "message" if out else "allow"
+
+    def _assistant(self, tool: bool) -> None:
+        from datetime import datetime, timezone
+        ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        content = ([{"type": "tool_use", "name": "Bash", "input": {}}] if tool
+                   else [{"type": "text", "text": "жду"}])
+        with self.transcript.open("a") as fh:
+            fh.write(json.dumps({"type": "assistant", "timestamp": ts,
+                                 "message": {"content": content}}) + "\n")
+        time.sleep(0.01)
+
+    def test_with_a_worker_running_two_text_only_answers_stand_the_gate_down(self):
+        self._workers(1)
+        self.assertEqual("block", self._stop())
+        self._assistant(tool=False)
+        self.assertEqual("block", self._stop())
+        self._assistant(tool=False)
+        self.assertEqual("message", self._stop(), "the hand-back will wake the session")
+        self._assistant(tool=False)
+        self.assertEqual("message", self._stop())
+
+    def test_with_no_worker_running_two_text_only_answers_are_not_enough(self):
+        """ae9dd6c7 2026-11-20: "Жду." twice, 0 workers live, the hunt ended for three hours."""
+        self.assertEqual("block", self._stop())
+        for _ in range(3):
+            self._assistant(tool=False)
+            self.assertEqual("block", self._stop())
+        self._assistant(tool=False)
+        self.assertEqual("message", self._stop())
+
+    def test_the_block_does_not_teach_the_way_out(self):
+        r = self._hook("hunt-stop-gate.py", {"hook_event_name": "Stop"}, self.outside)
+        reason = json.loads(r.stdout)["reason"]
+        self.assertNotIn("text only", reason)
+        self.assertNotIn("stands the gate down", reason)
+        self.assertIn("asked once", reason)
+
+    def test_an_idle_answer_is_named_in_the_next_push(self):
+        self._stop()
+        self._assistant(tool=False)
+        r = self._hook("hunt-stop-gate.py", {"hook_event_name": "Stop"}, self.outside)
+        first = json.loads(r.stdout)["reason"].splitlines()[0]
+        self.assertIn("fired nothing", first)
+        self.assertIn("nothing will wake this hunt", first)
+
+    def test_acting_again_re_arms_the_push(self):
+        self._workers(1)
+        self._stop()
+        self._assistant(tool=False)
+        self._stop()
+        self._assistant(tool=False)
+        self.assertEqual("message", self._stop())
+        self._assistant(tool=True)
+        self.assertEqual("block", self._stop())
+
+    def test_an_exhausted_plan_lets_the_session_stop(self):
+        self._quota(2)
+        self.assertEqual("message", self._stop())
+        rows = [json.loads(l) for l in
+                (self.mem / "pacing" / "stop_gate_log.jsonl").read_text().splitlines()]
+        self.assertEqual("allow-quota", rows[-1]["decision"])
+
+    def test_a_low_but_working_plan_still_pushes(self):
+        self._quota(8)
+        self.assertEqual("block", self._stop())
+
+    def test_the_block_names_the_free_slots_and_the_wave_command(self):
+        r = self._hook("hunt-stop-gate.py", {"hook_event_name": "Stop"}, self.outside)
+        reason = json.loads(r.stdout)["reason"]
+        self.assertIn("worker slot(s) busy", reason)
+        self.assertIn("cbh autohunt prog", reason)
+
+    def test_every_decision_is_logged(self):
+        self._stop()
+        self._workers(6)
+        self._stop()
+        rows = [json.loads(l) for l in
+                (self.mem / "pacing" / "stop_gate_log.jsonl").read_text().splitlines()]
+        self.assertEqual(["block", "allow-crew-full"], [r["decision"] for r in rows])
+        self.assertEqual("prog", rows[0]["engagement"])
+
+
+class ARefuterMayAttackAClosedPrimitive(_Sandbox):
+    """2026-11-20: autohunt emitted refuter lanes for never-attacked primitives
+    closed `exhausted`, and agent-gate denied them as "settled work" — twice."""
+
+    def setUp(self):
+        super().setUp()
+        self._py("import sys; sys.path.insert(0, %r); import hunt_mode as h;"
+                 "h.arm(%r, 'test', project_dir=%r)"
+                 % (str(REPO / "engine"), self.sid, str(self.eng)))
+        prim = self.eng / "primitives"
+        prim.mkdir()
+        (prim / "esmp-list.md").write_text(
+            "# ESMP directory readable unauthenticated\n\n"
+            "**Status:** EXHAUSTED (2026-11-19) — nothing more to fire\n")
+
+    def _spawn(self, role: str) -> str:
+        r = self._hook("agent-gate.py", {
+            "hook_event_name": "PreToolUse", "tool_name": "Agent",
+            "tool_input": {"subagent_type": role, "description": "x",
+                           "prompt": "Engagement plat/prog. Lane: primitives/esmp-list.md"}},
+            self.outside)
+        self.assertEqual(0, r.returncode, r.stderr)
+        out = r.stdout.strip()
+        return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "allow"
+
+    def test_a_hunter_on_a_closed_primitive_is_still_denied(self):
+        self.assertEqual("deny", self._spawn("deep-hunter"))
+
+    def test_a_refuter_on_a_closed_primitive_goes_through(self):
+        self.assertEqual("allow", self._spawn("refuter"))
 
 
 if __name__ == "__main__":

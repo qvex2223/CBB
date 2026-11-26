@@ -1861,7 +1861,7 @@ ENGINE_MODULES = {
     "oracle": "diff_matrix", "sweep": "sweep", "anomaly": "anomaly", "coverage": "coverage",
     "debrief": "session_debrief", "learn": "learn", "dedup": "dedup",
     "doctor": "workspace_check", "queue": "operator_queue", "limits": "limits", "chain-graph": "chain_graph", "yield": "yield_report", "errors": "error_log", "crew": "crew",
-    "browser": "browser_doctor", "accounts": "accounts", "doctrine": "doctrine", "hunt-start": "hunt_start", "leads": "lead_queue", "hunt-stop": "hunt_stop", "precedent": "precedent", "census": "surface_census", "diffprobe": "differential_probe", "corpus-gap": "corpus_gap", "client": "client",
+    "browser": "browser_doctor", "accounts": "accounts", "cleanup": "cleanup", "doctrine": "doctrine", "hunt-start": "hunt_start", "leads": "lead_queue", "hunt-stop": "hunt_stop", "precedent": "precedent", "census": "surface_census", "diffprobe": "differential_probe", "corpus-gap": "corpus_gap", "client": "client",
     "autohunt": "autohunt", "skill-graph": "skill_graph", "autonomy": "autonomy",
     "adoption": "adoption",
     # `/poc-run` had no CLI twin, so on a client without slash commands the one step that
@@ -2195,6 +2195,8 @@ def main() -> int:
         ("census", "offline surface census: sibling interfaces, server-side fetchers, secret leads (--seed to the ledger)"),
         ("accounts", "the operator's accounts, one browser profile each, remembered across "
                      "sessions: `list`, `login <name> --url`, `adopt`, `use`, `paths`, `export`"),
+        ("cleanup", "what our lanes created on our own accounts and the read-back that it is gone: "
+                    "`add`, `done --check`, `stuck --why`, `list`, `brief` (one cleanup lane)"),
         ("browser", "`browser doctor`: which engagement the browser resolved, Caido route, "
                     "profile holder, Chrome, display — the state behind a failed navigation; "
                     "`browser hint` reads an error on stdin and prints the next move"),

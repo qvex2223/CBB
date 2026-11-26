@@ -59,13 +59,20 @@ WORKER_RPS = 0.08          # one worker's sustained request rate (p50 24s/turn)
 MAX_WORKERS = 6            # separate `cbh worker` processes
 IN_PROCESS_CAP = 3         # in-process `Agent` subagents: context compaction
 HARD_MAX = 12              # an explicit operator override is still bounded
-# Operator directive 2026-11-10 (final): every engagement runs 3 workers unless its
-# profile.json sets "hunt_agents". None = derive from the pacing budget.
-DEFAULT_HUNT_AGENTS: int | None = 3
+# Operator directive 2026-11-20: every engagement starts at 6 workers unless its
+# profile.json sets "hunt_agents", and the plan's remaining quota walks that number down
+# (QUOTA_LADDER). The orchestrator fills every free slot; the number of slots is what
+# shrinks. Was 3 flat (directive 2026-11-10). None = derive from the pacing budget.
+DEFAULT_HUNT_AGENTS: int | None = 6
 # Operator directive 2026-11-10: a client with no crew-gate runs 6 of its own subagents,
 # regardless of profile.json and of this plan's quota.
 NON_CLAUDE_AGENTS = 6
-LOW_QUOTA_PCT = 25         # below this the crew halves
+# (percent of the plan left, at most this many workers) — read top-down, first match.
+# The percent is the WORSE of the 5-hour and the 7-day window: either one running out
+# stops the orchestrator too.
+# None on the top rung = no cut: with half the plan left an operator's "hunt_agents": 8
+# stands as written.
+QUOTA_LADDER = ((50, None), (40, 5), (30, 4), (20, 3), (10, 2), (0, 1))
 CRITICAL_QUOTA_PCT = 10    # below this the crew is one
 
 
@@ -82,20 +89,51 @@ def _engagement(project: str = "", start: str = ""):
     return Engagement(find_project_dir(Path(start) if start else None))
 
 
-def _quota_pct() -> float | None:
-    """Percent of this plan's 5-hour window still left, or None when unknown.
+def _quota_windows() -> dict:
+    """{"5h": pct_left, "7d": pct_left} for the windows the statusline cache knows.
 
-    It is the same window the orchestrator needs, so a low reading shrinks the crew:
-    the workers and this session draw on one counter.
+    A window whose `resets_at` has passed is reported full: the cache is only refreshed
+    when the statusline renders, and a stale "95% used" from before the reset must not
+    cut the crew to one.
     """
     try:
         import limits  # type: ignore
-        fh = ((limits.claude_plan_limits().get("rate_limits") or {})
-              .get("five_hour") or {})
-        used = fh.get("used_percentage")
-        return None if used is None else max(0.0, 100.0 - float(used))
+        rl = limits.claude_plan_limits().get("rate_limits") or {}
     except Exception:  # noqa: BLE001 - an unreadable quota must not block a hunt
+        return {}
+    import time  # noqa: PLC0415
+    out = {}
+    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+        w = rl.get(key) or {}
+        used = w.get("used_percentage")
+        if used is None:
+            continue
+        resets = w.get("resets_at")
+        if isinstance(resets, (int, float)) and resets < time.time():
+            out[label] = 100.0
+        else:
+            out[label] = max(0.0, 100.0 - float(used))
+    return out
+
+
+def _quota_pct() -> float | None:
+    """Percent of the plan still left in the tighter window, or None when unknown.
+
+    It is the same plan the orchestrator needs, so a low reading shrinks the crew:
+    the workers and this session draw on one counter.
+    """
+    w = _quota_windows()
+    return min(w.values()) if w else None
+
+
+def quota_ceiling(pct: float | None) -> int | None:
+    """The most workers the remaining quota allows (QUOTA_LADDER), None = no limit known."""
+    if pct is None:
         return None
+    for floor, n in QUOTA_LADDER:  # n None = no cut at this level
+        if pct >= floor:
+            return n
+    return 1
 
 
 def _client() -> str:
@@ -175,8 +213,8 @@ def plan(project: str = "", credits_pct: float | None = -1.0,
         override, default_used = DEFAULT_HUNT_AGENTS, True
     if override is not None:
         agents = max(1, min(HARD_MAX, override))
-        source = (f"default {override} (operator directive 2026-11-10; set \"hunt_agents\" "
-                  "in profile.json to change)" if default_used
+        source = (f"default {override} (operator directive 2026-11-20; set \"hunt_agents\" "
+                  "in profile.json to change; the quota ladder walks it down)" if default_used
                   else f'"hunt_agents": {override} in profile.json (operator override)')
         if agents > budget_useful:
             notes.append(f"the budget only feeds {budget_useful}: the extra "
@@ -205,20 +243,31 @@ def plan(project: str = "", credits_pct: float | None = -1.0,
                      "rotating roles through the queue")
         agents = IN_PROCESS_CAP
 
-    label = "Claude plan"
     pct = _quota_pct() if credits_pct == -1.0 else credits_pct
     # A client with its own subagents was already returned above, unthrottled: the
     # operator wants no quota-based cut there (2026-11-10).
-    if pct is not None:
-        if pct < CRITICAL_QUOTA_PCT:
-            agents = 1
-            notes.append(f"{label} 5h window at {pct:.0f}% left "
-                         f"(<{CRITICAL_QUOTA_PCT}%): crew cut to 1 so a hunt does not "
-                         "drain the quota")
-        elif pct < LOW_QUOTA_PCT:
-            agents = max(1, agents // 2)
-            notes.append(f"{label} 5h window at {pct:.0f}% left (<{LOW_QUOTA_PCT}%): "
-                         "crew halved")
+    ceiling = quota_ceiling(pct)
+    # Operator directive 2026-11-23 ("сделай 6 в этой сесии и не уменьшай", with the weekly
+    # window about to reset so the quota is spend-it-or-lose-it): an engagement may opt out
+    # of the ladder with "hunt_agents_ignore_quota_ladder": true in its profile.json. It is
+    # per-engagement on purpose — editing QUOTA_LADDER itself would silently raise the crew
+    # on every other engagement and every later session, which is not what was asked. The
+    # ladder still prints, so the cut it WOULD have made stays visible in the note.
+    if ceiling is not None and ceiling < agents and eng.profile.get(
+            "hunt_agents_ignore_quota_ladder"):
+        notes.append(f"quota ladder would allow {ceiling}, overridden to {agents} by "
+                     '"hunt_agents_ignore_quota_ladder" in profile.json (operator '
+                     "directive 2026-11-23); the quota is still finite - when it runs "
+                     "out the crew stops mid-wave rather than tapering")
+        ceiling = None
+    if ceiling is not None and ceiling < agents:  # None: top rung or quota unknown
+        windows = _quota_windows() if credits_pct == -1.0 else {}
+        where = " · ".join(f"{k} {v:.0f}%" for k, v in windows.items()) or f"{pct:.0f}%"
+        notes.append(f"Claude plan left: {where} -> at most {ceiling} worker(s) "
+                     f"(quota ladder; {agents} with a full plan)"
+                     + (" so a hunt does not drain the quota" if pct < CRITICAL_QUOTA_PCT
+                        else ""))
+        agents = ceiling
 
     return {"engagement": eng.name, "agents": agents,
             "in_process_cap": (agents if routed and override and agents > IN_PROCESS_CAP
@@ -292,7 +341,11 @@ def main(argv=None) -> int:
     print(f"worker rate       {WORKER_RPS} req/s each (p50 24s/turn, 1-3 requests)")
     print(f"budget feeds      {p['budget_useful']} worker(s)")
     if p["credits_left_pct"] is not None:
-        print(f"Claude plan 5h left  {p['credits_left_pct']:.0f}%")
+        w = _quota_windows()
+        detail = " · ".join(f"{k} {v:.0f}%" for k, v in w.items())
+        print(f"Claude plan left     {p['credits_left_pct']:.0f}% (the tighter window"
+              f"{': ' + detail if detail else ''}) -> ladder allows "
+              f"{quota_ceiling(p['credits_left_pct']) or 'the full crew'}")
     tail = ("all as the client's own subagents" if p.get("client", "claude") != "claude"
             else "all via the `Agent` tool")
     print(f"=> crew           {p['agents']}  ({tail})")

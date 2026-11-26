@@ -184,6 +184,24 @@ class TheBrowserLaneOpensTheChosenAccount(_Eng):
         state, _ = self._storage_state({A.ACCOUNT_ENV: "buyer1"})
         self.assertIn("accounts/buyer1/", state)
 
+    def test_launched_from_the_repo_root_the_sessions_engagement_is_used(self):
+        """2026-11-20: the MCP server starts in the repo root; `cbh accounts use`
+        had no effect even after /mcp, because only the cwd was consulted."""
+        self._register("mail0")
+        A.set_default(self.eng, "mail0")
+        mem = Path(self._tmp.name) / "hunt-memory"
+        (mem / "sessions").mkdir(parents=True)
+        (mem / "sessions" / "mode-s-1.json").write_text(json.dumps(
+            {"armed": True, "since": "2026-11-20T00:00:00+00:00", "engagement": "plat/prog"}))
+        env = dict(os.environ, CBH_MEMORY_DIR=str(mem), CLAUDE_CODE_SESSION_ID="s-1")
+        env.pop("CBH_PROJECT", None)
+        r = subprocess.run([sys.executable, str(REPO / "engine" / "identity.py"),
+                            "storage-state", "--with-profile"], capture_output=True,
+                           text=True, env=env, cwd=self._tmp.name, timeout=60)
+        state, profile = r.stdout.strip().splitlines()
+        self.assertIn("accounts/mail0/", state)
+        self.assertIn("accounts/mail0/browser-profile", profile)
+
     def test_an_unknown_account_falls_back_rather_than_breaking_the_launch(self):
         lines = self._storage_state({A.ACCOUNT_ENV: "nobody"})
         self.assertEqual([str(self.eng / "browser-state.json")], lines)

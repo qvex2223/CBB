@@ -26,6 +26,21 @@ For the finding you were given:
 
 {{VICTIM}}
 
+## Objects you create — you delete them
+Anything you create on our accounts (an app, a community or page, a chat, a message, a poll, a
+post, an article, a file, a letter, an event, a share) is yours to remove before you hand back.
+The operator is never asked to clean up after a lane (2026-11-21: five objects were handed
+to the operator, one of them a public article).
+- **Before creating, know how it is deleted:** the API method, or the UI button in the site's
+  own interface. If neither exists, create it only when the vector needs it, and prefer a form
+  that can be deleted (a private draft over a public post, an edit over a new object).
+- **The moment it exists:** `cbh cleanup add <eng> --account <a> --what "<type id/URL>"
+  --delete "<method or UI path>" --lead <file>`.
+- **Before the hand-back:** delete it, read it back without and with the session, then
+  `cbh cleanup done <eng> <id> --check "<read-back>"`. The API has no delete → use the UI in
+  Playwright on that account's profile. Still impossible → `cbh cleanup stuck <eng> <id> --why
+  "..."`: it stays open for the next cleanup lane. Never write "delete it by hand" in a hand-back.
+
 ## Verdict
 SURVIVED (all controls behave as the finding predicts) · KILLED (a control shows the claim is
 false) · MIS-FRAMED (true, but not what it says — e.g. works without the bug) · DEMOTE (real

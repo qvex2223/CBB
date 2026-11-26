@@ -140,11 +140,25 @@ class ContinuousMode(unittest.TestCase):
         SG.exhaustion = lambda _pd: {"proven": True, "reason": "all vectors terminal",
                                      "vectors": 4, "open": [], "unsupported": []}
         self.addCleanup(lambda: setattr(SG, "exhaustion", original))
+        resolves = SG._resolves
+        SG._resolves = lambda host, timeout=1.5: True
+        self.addCleanup(lambda: setattr(SG, "_resolves", resolves))
         verdict = SG.assess(self.project)
         self.assertFalse(verdict["allow"])
         msg = SG.block_message(verdict)
         self.assertIn("next host", msg)
         self.assertIn("shop.acme.example.com", msg)
+
+    def test_a_dead_name_is_not_offered_as_the_next_host(self):
+        """2026-11-20: NXDOMAIN names were the "hosts in scope with room left"."""
+        for h in ("dead.acme.example.com", "live.acme.example.com"):
+            (self.project / "hosts" / f"{h}.md").write_text("# host\n")
+        resolves = SG._resolves
+        SG._resolves = lambda host, timeout=1.5: host.startswith("live.")
+        self.addCleanup(lambda: setattr(SG, "_resolves", resolves))
+        got = SG.next_hosts(self.project)
+        self.assertIn("live.acme.example.com", got)
+        self.assertNotIn("dead.acme.example.com", got)
 
     def test_nothing_found_still_refuses_and_keeps_the_ladder(self):
         self._state(True)

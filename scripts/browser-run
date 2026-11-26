@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Account-aware, gated browser lane — no `/mcp` reconnect needed.
+#
+#   scripts/browser-run --account buyer1 --task /path/task.mjs [--engine firefox] [--headed]
+#   scripts/browser-run --isolated --task /path/task.mjs          # unauthenticated render
+#   scripts/browser-run --account buyer1 --dry-run                # resolve only, send nothing
+#
+# The account is an argument, so one lane can drive buyer1 and then buyer2 — which is what a
+# two-identity arm needs. Every navigation and evaluated snippet goes through
+# scripts/mcp-gate.py (scope, pacing, mandatory headers, audit); see runtime/browser-run.mjs.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec node "$repo/runtime/browser-run.mjs" "$@"

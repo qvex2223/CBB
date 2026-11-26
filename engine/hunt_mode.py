@@ -137,6 +137,7 @@ def remember_engagement(session_id: str, project_dir) -> None:
     except Exception:  # noqa: BLE001
         return
     doc = _state(session_id)
+    _touch_last_engagement(name, session_id)
     if doc.get("engagement") == name:
         return
     doc["engagement"] = name
@@ -144,6 +145,49 @@ def remember_engagement(session_id: str, project_dir) -> None:
         p.write_text(json.dumps(doc))
     except Exception:  # noqa: BLE001
         pass
+
+
+LAST_ENGAGEMENT_FILE = "last-engagement.json"
+LAST_ENGAGEMENT_HOURS = 24
+
+
+def _touch_last_engagement(name: str, session_id: str) -> None:
+    """Every hook call resolves the engagement; rewrite the pointer only when it names
+    another engagement or is over ten minutes old."""
+    path = _base() / "sessions" / LAST_ENGAGEMENT_FILE
+    now = datetime.now(timezone.utc)
+    try:
+        doc = json.loads(path.read_text())
+        if (doc.get("engagement") == name and
+                (now - datetime.fromisoformat(doc["at"])).total_seconds() < 600):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        path.write_text(json.dumps({"engagement": name, "session": session_id,
+                                    "at": now.isoformat()}))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def last_engagement(max_hours: float = LAST_ENGAGEMENT_HOURS) -> Optional[Path]:
+    """The engagement any session on this box recorded most recently, if it is fresh.
+
+    For the one consumer that starts before a session has armed anything: the Playwright
+    MCP server. One engagement at a time is the workspace rule, so the latest one is the
+    one a new session will hunt; a stale pointer (> max_hours) is ignored.
+    """
+    try:
+        doc = json.loads((_base() / "sessions" / LAST_ENGAGEMENT_FILE).read_text())
+        at = datetime.fromisoformat(doc["at"])
+        if (datetime.now(timezone.utc) - at).total_seconds() > max_hours * 3600:
+            return None
+        name = str(doc.get("engagement") or "")
+    except Exception:  # noqa: BLE001
+        return None
+    root = _targets_root()
+    cand = Path(name) if Path(name).is_absolute() else (root / name if root else None)
+    return cand if cand is not None and cand.is_dir() else None
 
 
 def recorded_engagement(session_id: str) -> Optional[Path]:

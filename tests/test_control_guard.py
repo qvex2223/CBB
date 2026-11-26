@@ -59,6 +59,16 @@ class ControlGuard(unittest.TestCase):
                   "python3 -c \"from pathlib import Path;Path('Targets/a/profile.json').write_text('{}')\""]:
             self.assertTrue(run("Bash", {"command": c}), c)
 
+    def test_a_record_whose_name_ends_in_a_control_name_is_not_a_control(self):
+        """2026-11-20: `...-full-scope.md` matched `scope.md`; the primitive was lost."""
+        prim = "/x/Targets/s/eng/primitives/sample-lead-full-scope.md"
+        self.assertFalse(run("Write", {"file_path": prim}))
+        self.assertFalse(run("Bash", {"command": f"mkdir -p primitives && cat > {prim} <<'EOF'\nx\nEOF"}))
+        self.assertFalse(run("Write", {"file_path": "/x/Targets/a/recon/user-profile.json"}))
+        self.assertTrue(run("Write", {"file_path": "/x/Targets/a/scope.md"}))
+        self.assertTrue(run("Bash", {"command": "echo x > scope.md"}))
+        self.assertTrue(run("Bash", {"command": "echo '{}' > ./profile.json"}))
+
     def test_operator_session_is_never_touched(self):
         self.assertFalse(run("Edit", {"file_path": "/x/Targets/a/profile.json"}, role=None))
 

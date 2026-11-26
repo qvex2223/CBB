@@ -29,6 +29,25 @@ IP-range scope (the "resolves inside our netblocks" class of program):
   When `ip_scope` is empty the program has no netblock list, so IP-level
   membership cannot be decided in code; `verify()` returns UNVERIFIED and
   points at `--whois` for the operator's host-ownership judgement.
+
+Independent asset classes (`independent_assets`):
+  A second, genuinely different shape of program publishes a DOMAIN asset and
+  NETBLOCK assets as SEPARATE items, each with its own payout — the ranges are
+  not where the domain is hosted. NETSCAN (2026-11-25) is the measured case:
+  `*.netscan.example` resolves to 192.0.2.10, outside all four of its declared
+  ranges. Under the netblock rule above, listing those ranges as in-scope makes
+  every name resolve-gated against them and default-denies the whole domain
+  asset; leaving them out default-denies 4 of the program's 5 assets.
+
+  `independent_assets=True` says "the name rules and the IP rules are separate
+  assets, not two views of one estate": a name is IN-SCOPE on its name rule
+  alone (the same strength of gate a domain-only program gets), an address is
+  IN-SCOPE on its range, and an out-of-scope netblock still denies both. It is
+  OFF by default, so no existing engagement changes behaviour, and it is
+  declared IN the scope file — `<!-- scope-mode: independent-assets -->` in a
+  scope.md, or `"independent_assets": true` in a scope.json — never inferred
+  from the asset list, because the inference cannot tell this program from one
+  whose ranges really are its hosting.
 """
 import ipaddress
 import json
@@ -45,6 +64,11 @@ OUT_OF_SCOPE = "OUT-OF-SCOPE"
 UNVERIFIED = "UNVERIFIED"
 
 _DASHES = "-–—"          # ASCII hyphen, en dash, em dash
+
+# Declaration a scope.md uses to say its name assets and its netblock assets are
+# separate program items (Scope.independent_assets). Written as a comment:
+#   <!-- scope-mode: independent-assets -->
+_MD_INDEPENDENT = re.compile(r"scope-mode:\s*independent[-_ ]assets")
 _IP_CHARS = set("0123456789.:/abcdefABCDEF" + _DASHES)
 
 
@@ -244,11 +268,15 @@ def ip_owner(ip, timeout=8):
 
 class Scope:
     def __init__(self, in_scope, out_of_scope=None, seeds=None, name="engagement",
-                 ip_scope=None):
+                 ip_scope=None, independent_assets=False):
         self.in_scope = [p for p in (in_scope or []) if p.strip()]
         self.out_of_scope = [p for p in (out_of_scope or []) if p.strip()]
         self.seeds = seeds or []
         self.name = name
+        # The program's name assets and netblock assets are separate items, not
+        # two views of one estate (see the module docstring). Declared in the
+        # scope file only — default False keeps every other engagement as it was.
+        self.independent_assets = bool(independent_assets)
         # IP rules the program listed as in-scope netblocks. Explicit `ip_scope`
         # wins; otherwise derive from any in-scope pattern that parses as an IP rule.
         raw_ip = ip_scope if ip_scope is not None else self.in_scope
@@ -262,7 +290,8 @@ class Scope:
             d = json.load(fh)
         return cls(d.get("in_scope", []), d.get("out_of_scope", []),
                    d.get("seeds", []), d.get("name", "engagement"),
-                   ip_scope=d.get("ip_scope"))
+                   ip_scope=d.get("ip_scope"),
+                   independent_assets=d.get("independent_assets", False))
 
     def in_scope_host(self, target):
         host = _host_of(target)
@@ -306,7 +335,7 @@ class Scope:
             return res
 
         if not resolve:
-            if self.ip_scope:
+            if self.ip_scope and not self.independent_assets:
                 res["verdict"] = UNVERIFIED
                 res["reason"] = (f"{host} matches an in-scope name rule, but this program "
                                  f"scopes by netblock ({len(self.ip_scope)} range(s)) — "
@@ -345,6 +374,16 @@ class Scope:
             res["verdict"] = IN_SCOPE
             res["reason"] = (f"{host} resolves to {', '.join(in_range)}, inside the program's "
                              f"in-scope netblocks")
+        elif self.independent_assets:
+            # The program's netblocks are a separate asset, not this name's hosting,
+            # and the scope file says so. The name rule is the whole gate here — the
+            # same strength a domain-only program gets — so an address outside the
+            # ranges is not evidence against a name that matches.
+            res["verdict"] = IN_SCOPE
+            res["reason"] = (f"{host} matches an in-scope name rule and resolves to "
+                             f"{', '.join(ips)}; this program declares its name assets and its "
+                             f"{len(self.ip_scope)} netblock range(s) as INDEPENDENT assets, so "
+                             f"the address is not required to fall inside them")
         else:
             res["reason"] = (f"{host} matches an in-scope name rule but resolves to "
                              f"{', '.join(ips)} — OUTSIDE every in-scope netblock. Name match "
@@ -426,6 +465,41 @@ def _selftest():
     s5 = Scope(in_scope=["*.example.com"])                  # no netblocks published
     assert s5.verify("https://a.example.com")["verdict"] == IN_SCOPE
     assert s5.verify("https://evil.com")["verdict"] == OUT_OF_SCOPE
+
+    # ---- independent asset classes (NETSCAN shape): names and netblocks are
+    # separate program items, so a name is not resolve-gated against the ranges.
+    # DNS is stubbed — the self-test sends nothing and must not depend on a resolver.
+    import sys as _sys
+    _mod = _sys.modules[__name__]
+    _real_resolve = _mod.resolve_host
+
+    def _stub(host, timeout=5, _out="203.0.113.9"):
+        if host[0].isdigit():
+            return [host]                   # an address resolves to itself
+        return [_out] if host != "dark.example.com" else []
+    _mod.resolve_host = _stub
+    try:
+        s6 = Scope(in_scope=["*.example.com", "10.0.0.0/24"], independent_assets=True)
+        v6 = s6.verify("https://a.example.com", resolve=True)
+        assert v6["verdict"] == IN_SCOPE, v6           # outside the ranges, still in scope
+        assert v6["in_range_ips"] == [] and v6["ips"] == ["203.0.113.9"], v6
+        assert "INDEPENDENT" in v6["reason"], v6
+        assert s6.verify("https://a.example.com")["verdict"] == IN_SCOPE   # no --resolve
+        v6ip = s6.verify("https://10.0.0.7", resolve=True)
+        assert v6ip["verdict"] == IN_SCOPE and v6ip["in_range_ips"] == ["10.0.0.7"], v6ip
+        assert s6.verify("https://11.0.0.7", resolve=True)["verdict"] == OUT_OF_SCOPE
+        assert s6.verify("https://evil.com", resolve=True)["verdict"] == OUT_OF_SCOPE
+        # a name that does not resolve is still UNVERIFIED: the mode relaxes WHERE a
+        # name may point, not whether it exists
+        assert s6.verify("https://dark.example.com", resolve=True)["verdict"] == UNVERIFIED
+        # deny still wins over the mode
+        s7 = Scope(in_scope=["*.example.com", "10.0.0.0/24"],
+                   out_of_scope=["203.0.113.0/24"], independent_assets=True)
+        assert s7.verify("https://a.example.com", resolve=True)["verdict"] == OUT_OF_SCOPE
+        # and WITHOUT the declaration the netblock gate is unchanged
+        assert s4.verify("https://a.example.com", resolve=True)["verdict"] == OUT_OF_SCOPE
+    finally:
+        _mod.resolve_host = _real_resolve
     print("scope.py self-test: PASS")
 
 
@@ -486,11 +560,21 @@ def _scope_from_md(path):
 
     Tokens that parse as IP rules also populate `ip_scope`, which is what turns on
     the resolve-gate in verify().
+
+    A scope file whose program publishes its names and its netblocks as SEPARATE
+    assets declares it with a line containing `scope-mode: independent-assets`
+    (an HTML comment is the usual place). That switches the resolve-gate off for
+    the NAME rules while the IP rules keep working as targets — see the module
+    docstring. The declaration is read anywhere in the file, including above the
+    first heading, so it cannot be lost by reordering sections.
     """
     in_scope, out_scope, section = [], [], None
+    independent = False
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             low = line.strip().lower()
+            if _MD_INDEPENDENT.search(low):
+                independent = True
             if low.startswith("#"):
                 hashes = len(low) - len(low.lstrip("#"))
                 # "NOT in scope" contains "in scope" — check the negative first
@@ -513,7 +597,8 @@ def _scope_from_md(path):
                 if not _is_pattern(pat):
                     continue
                 (in_scope if section == "in" else out_scope).append(pat)
-    return Scope(in_scope=in_scope, out_of_scope=out_scope, name=path)
+    return Scope(in_scope=in_scope, out_of_scope=out_scope, name=path,
+                 independent_assets=independent)
 
 
 def _main(argv=None):
@@ -534,6 +619,11 @@ def _main(argv=None):
     ap.add_argument("--whois", action="store_true",
                     help="with --resolve: look up netblock ownership (whois, else RDAP) "
                          "so a name-matching host on a third party's infra is visible")
+    ap.add_argument("--independent-assets", action="store_true",
+                    help="treat the name rules and the IP rules as SEPARATE program assets: "
+                         "a name passes on its name rule alone instead of having to resolve "
+                         "into the netblocks (a scope.md declares this itself with a "
+                         "`scope-mode: independent-assets` line)")
     ap.add_argument("--strict", action="store_true",
                     help="exit non-zero on UNVERIFIED too — use to gate automation")
     ap.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -546,10 +636,15 @@ def _main(argv=None):
 
     if args.md:
         scope = _scope_from_md(args.md)
+        if args.independent_assets:
+            scope.independent_assets = True
     elif args.scope_file:
         scope = Scope.load(args.scope_file)
+        if args.independent_assets:
+            scope.independent_assets = True
     elif args.in_scope or args.out_of_scope:
-        scope = Scope(in_scope=args.in_scope, out_of_scope=args.out_of_scope)
+        scope = Scope(in_scope=args.in_scope, out_of_scope=args.out_of_scope,
+                      independent_assets=args.independent_assets)
     else:
         ap.error("provide --md, --scope-file, or --in-scope/--out-of-scope patterns")
 

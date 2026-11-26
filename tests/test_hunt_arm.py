@@ -126,6 +126,21 @@ class HuntArm(unittest.TestCase):
         self.assertEqual(self._run('мнение? <pasted_content id="3">recon hunt').strip(), "")
         self.assertFalse(self._state().get("armed"))
 
+    def test_a_task_notification_is_not_an_order(self):
+        # 2026-11-20: "Launch an observed headless hunt session on <engagement>" completed —
+        # the notification text armed a toolkit-development session on it.
+        prompt = ('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n'
+                  '<summary>Background command "Launch an observed headless hunt session on '
+                  'acme" completed (exit code 0)</summary>\n</task-notification>')
+        self.assertEqual(self._run(prompt).strip(), "")
+        self.assertFalse(self._state().get("armed"))
+
+    def test_command_output_is_not_an_order(self):
+        prompt = ("<bash-input>cbh hunt-start bluemart</bash-input><bash-stdout>start hunting "
+                  "bluemart</bash-stdout>")
+        self.assertEqual(self._run(prompt).strip(), "")
+        self.assertFalse(self._state().get("armed"))
+
     def test_env_opt_out(self):
         self.env["CBH_HUNT_ARM"] = "off"
         self.assertEqual(self._run("начни хантить").strip(), "")

@@ -638,12 +638,44 @@ def _scope_filter(project_dir: Path, limit: int = 6):
     return ok
 
 
+def _resolves(host: str, timeout: float = 1.5) -> bool:
+    """Does the name (or the dotted reading of a dash-sanitised filename) resolve at all?
+
+    A timeout or an error reads as "no": this narrows a suggestion list, so the failure
+    direction is "suggest less", never "suggest a dead name".
+    """
+    import socket  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    names = [host] + ([host.replace("-", ".")] if "-" in host and "." not in host else [])
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        for name in names:
+            try:
+                if pool.submit(socket.getaddrinfo, name, 443).result(timeout=timeout):
+                    return True
+            except Exception:  # noqa: BLE001 — NXDOMAIN, SERVFAIL, timeout
+                continue
+        return False
+    finally:
+        pool.shutdown(wait=False)
+
+
 def next_hosts(project_dir: Path, limit: int = 6) -> List[str]:
     """Hosts in this engagement that still have somewhere to go.
 
     Continuous mode never answers an exhausted ledger with "stop"; it answers it
-    with the next host. A host qualifies when it has no ledger yet (nothing tried)
-    or its ledger still holds untried/active vectors.
+    with the next host. Two tiers, in this order:
+
+    1. a host whose vector ledger still holds untried/active vectors — something was
+       seeded there from a real response, so the host answers;
+    2. a host with no ledger yet (nothing tried) whose name still resolves.
+
+    Until 2026-11-20 both tiers were one alphabetical list, and on an engagement with
+    1453 host files (one engagement, 1106 of them recording an NXDOMAIN) the hook offered
+    a `5.<label>.<host>` name (NXDOMAIN) and a wildcard-only name as "hosts in scope
+    with room left"; the orchestrator read that as "no fresh vectors anywhere" and
+    left its slots empty. The DNS check is bounded (`budget`), and running out of it
+    excludes the rest of tier 2 rather than admitting it unchecked.
     """
     hdir = project_dir / "hosts"
     if not hdir.is_dir():
@@ -653,22 +685,34 @@ def next_hosts(project_dir: Path, limit: int = 6) -> List[str]:
         from vectors import _path, load  # type: ignore
     except Exception:  # noqa: BLE001
         return [f.stem for f in sorted(hdir.glob("*.md")) if in_scope(f.stem)][:limit]
-    out: List[str] = []
+    with_vectors: List[str] = []
+    no_ledger: List[str] = []
     for f in sorted(hdir.glob("*.md")):
         host = f.stem
-        if not in_scope(host):
-            continue
         try:
             if not _path(host).exists():
-                out.append(host)
+                no_ledger.append(host)
                 continue
             vectors = load(host).get("vectors") or []
         except Exception:  # noqa: BLE001
             continue
         if any(v.get("status") in ("untried", "active") for v in vectors):
-            out.append(host)
+            with_vectors.append(host)
+    out: List[str] = []
+    for host in with_vectors:
         if len(out) >= limit:
+            return out
+        if in_scope(host):
+            out.append(host)
+    budget = max(limit * 2, 12)
+    for host in no_ledger:
+        if len(out) >= limit or budget <= 0:
             break
+        if not in_scope(host):
+            continue
+        budget -= 1
+        if _resolves(host):
+            out.append(host)
     return out[:limit]
 
 

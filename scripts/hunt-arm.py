@@ -74,9 +74,21 @@ _PASTE_BLOCK_RE = re.compile(
 _PASTE_OPEN_RE = re.compile(r"<pasted_content\b[^>]*>.*\Z", re.S | re.I)
 
 
+# Text the harness puts into the prompt is not the operator's either: a background-task
+# notification ("Launch an observed headless hunt session on <engagement>" completed), a
+# system reminder, the output of a `!` command. Measured 2026-11-20: a task notification
+# recorded it as the engagement of a session that was building the toolkit, and the
+# stop gate then ordered it to spawn six workers.
+_HARNESS_BLOCK_RE = re.compile(
+    r"<(task-notification|system-reminder|bash-stdout|bash-stderr|bash-input|"
+    r"local-command-stdout|local-command-stderr|command-message|command-args)\b[^>]*>"
+    r".*?</\1>", re.S | re.I)
+
+
 def operator_words(prompt: str) -> str:
-    """The prompt with every pasted block removed."""
-    return _PASTE_OPEN_RE.sub("", _PASTE_BLOCK_RE.sub(" ", prompt or ""))
+    """The prompt with every pasted block and every harness-inserted block removed."""
+    text = _HARNESS_BLOCK_RE.sub(" ", prompt or "")
+    return _PASTE_OPEN_RE.sub("", _PASTE_BLOCK_RE.sub(" ", text))
 
 
 # The exception: a paste whose FIRST line is a hunting order. The operator keeps a
@@ -230,9 +242,14 @@ def _crew_line(ev: dict) -> str:
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
         from crew import orders_line  # type: ignore
-        return orders_line(start=ev.get("cwd") or "")
+        try:
+            from hunt_mode import engagement_dir  # type: ignore
+            eng = engagement_dir(ev.get("session_id", ""), str(ev.get("cwd") or ""))
+        except Exception:  # noqa: BLE001
+            eng = None
+        return orders_line(start=str(eng) if eng else (ev.get("cwd") or ""))
     except Exception:  # noqa: BLE001
-        return ("Crew size: 3 concurrent workers (crew sizing unavailable; that is the "
+        return ("Crew size: 3 concurrent workers (crew sizing unavailable; the safe fallback, "
                 "measured in-process cap).")
 
 
@@ -388,7 +405,7 @@ def main() -> int:
         return 0
     prompt = operator_words(ev.get("prompt") or "")[:4000]
     session = ev.get("session_id", "")
-    if not prompt.strip() and not pasted_orders(ev.get("prompt") or ""):
+    if not prompt.strip() and not pasted_orders(_HARNESS_BLOCK_RE.sub(" ", ev.get("prompt") or "")):
         return 0
 
     try:
@@ -414,7 +431,7 @@ def main() -> int:
             pass
         return 0
 
-    order = pasted_orders(ev.get("prompt") or "")
+    order = pasted_orders(_HARNESS_BLOCK_RE.sub(" ", ev.get("prompt") or ""))
     own_order = bool(ARM_RE.search(prompt)) and not QUESTION_RE.match(prompt)
     if not own_order and not order:
         return 0

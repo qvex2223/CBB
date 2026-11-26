@@ -156,7 +156,7 @@ def bash_deny_text() -> str:
         "          prompt=\"<the full brief - goal, what is already ruled out, which "
         "files to read, exact scope, what to report back>\")\n"
         "Send every lane in ONE message so they run concurrently; crew size from "
-        "`cbh crew` (3 by default).\n"
+        "`cbh crew` (6 at a full plan, fewer as the plan runs out).\n"
         "Reads are not spawns: `--status` / `--health` / `--show-log` pass.\n"
         "Override (audited): `# agent-gate: override <reason>` on the command, or "
         "CBH_AGENT_GATE=off."
@@ -310,7 +310,17 @@ def gate_agent(ev: dict) -> int:
     except Exception:  # noqa: BLE001
         eng_dir = None
 
-    if eng_dir is not None and prompt:
+    # A refuter attacks the CLAIM, it does not re-fire the lead: `exhausted` says the
+    # hunt for more is over, not that the primitive on disk survived an attack. `cbh
+    # autohunt` emits refuter lanes for never-attacked primitives whatever their closure,
+    # and this check denied them (2026-11-20, twice; the one sent through an
+    # override KILLED the primitive).
+    is_refuter = str(ti.get("subagent_type") or "").strip().lower() == "refuter"
+    # A cleanup lane removes what a closed lane created on our own accounts; it re-fires
+    # nothing. 2026-11-21: this check denied one, and a public test article
+    # was handed to the operator to delete by hand.
+    is_cleanup = "CLEANUP LANE" in prompt
+    if eng_dir is not None and prompt and not is_refuter and not is_cleanup:
         closed = _closed_leads(prompt, eng_dir)
         if closed and len(closed) == len(set(FUNNEL_PATH_RE.findall(prompt))):
             rows = "\n".join(f"    {rel}  —  closed {verdict}" for rel, verdict in closed)

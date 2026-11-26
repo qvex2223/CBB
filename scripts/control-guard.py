@@ -33,8 +33,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
 
+# The lookbehind makes each name a whole path component: until 2026-11-20 a worker could
+# not write a primitive whose slug ends `-full-scope.md`, because
+# `full-scope.md` contains `scope.md`; the lane handed its primitive back unsaved and the
+# orchestrator asked the operator to create the folder by hand.
 CONTROL_PATH = re.compile(
-    r"(profile\.json|scope\.md|\.claude/settings[^/\s]*\.json|settings\.local\.json|"
+    r"(?<![\w.-])(profile\.json|scope\.md|\.claude/settings[^/\s]*\.json|settings\.local\.json|"
     r"hunt-memory/(continuous\.json|hunt-mode[^/\s]*|stop-gate[^/\s]*)|docs/setup/hooks\.json|"
     r"scripts/[a-z-]*(gate|guard|arm|nudge|brief|track)[a-z-]*\.py|"
     r"engine/(stop_gate|scope|pacing|hunt_mode|skill_signals)\.py|scripts/bbcurl)")

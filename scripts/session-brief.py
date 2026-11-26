@@ -143,6 +143,16 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         pass
 
+    # Objects our lanes created and have not deleted yet (engine/cleanup.py). They are the
+    # next session's to remove, not the operator's.
+    try:
+        import cleanup  # type: ignore
+        cl = cleanup.summary_line(project)
+        if cl:
+            lines.append(cl)
+    except Exception:  # noqa: BLE001
+        pass
+
     # Work only the operator can finish (a passing report, an approval) is the cheapest
     # payout there is, and it sat unseen for two days on ledger (2026-10-20).
     try:

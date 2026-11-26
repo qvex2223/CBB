@@ -47,8 +47,9 @@ after the hunt feels slow:
   so (no identity yet → Scout + Freeroam + an identity worker). Remaining slots go to more
   Hunters on the next ranked vectors.
 - **`"hunt_agents": N`** in the engagement's `profile.json` is the override.
-- **Crew size = `cbh crew`: 3 concurrent by default under Claude Code, always 6 under another client**
-  (operator directive 2026-11-10).
+- **Crew size = `cbh crew`: 6 concurrent by default under Claude Code, one fewer per step as the
+  plan runs out (50% left: 6 · 40%: 5 · 30%: 4 · 20%: 3 · 10%: 2 · below: 1, the tighter of the 5h
+  and 7d windows); always 6 under another client** (operator directive 2026-11-20).
   Launch all in one message and refill each slot as soon as a worker hands back. Keep
   hand-backs short (counts + verdict + file paths) so compaction cannot truncate the merge.
 - **`/remember` as each result lands**, so a dead worker costs one result, not the batch.

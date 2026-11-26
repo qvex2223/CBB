@@ -134,16 +134,43 @@ class OperatorOverride(_Patched):
 
 
 class QuotaShrinksTheCrew(_Patched):
-    def test_a_low_window_halves_it(self):
-        self.assertEqual(C.MAX_WORKERS // 2, self.plan(0.1, credits=20.0)["agents"])
+    """Operator directive 2026-11-20: six by default, fewer as the plan runs down."""
+
+    def test_the_ladder_walks_down_one_worker_at_a_time(self):
+        got = [self.plan(0.1, credits=c)["agents"] for c in (95, 50, 45, 35, 25, 15, 5)]
+        self.assertEqual([6, 6, 5, 4, 3, 2, 1], got)
+
+    def test_the_crew_never_grows_as_the_quota_falls(self):
+        got = [self.plan(0.1, credits=float(c))["agents"] for c in range(100, -1, -5)]
+        self.assertEqual(got, sorted(got, reverse=True))
 
     def test_a_critical_window_cuts_it_to_one(self):
         p = self.plan(0.1, credits=5.0)
         self.assertEqual(1, p["agents"])
         self.assertTrue(any("drain the quota" in n for n in p["notes"]))
 
+    def test_the_ladder_never_raises_an_operator_number(self):
+        self.assertEqual(2, self.plan(0.1, {"hunt_agents": 2}, credits=95.0)["agents"])
+        self.assertEqual(2, self.plan(0.1, {"hunt_agents": 6}, credits=15.0)["agents"])
+
     def test_an_unreadable_quota_never_blocks_a_hunt(self):
         self.assertEqual(C.MAX_WORKERS, self.plan(0.1, credits=None)["agents"])
+
+    def test_the_tighter_window_decides_and_a_passed_reset_reads_full(self):
+        import time
+        import limits
+        saved = limits.claude_plan_limits
+        now = time.time()
+        limits.claude_plan_limits = lambda: {"rate_limits": {
+            "five_hour": {"used_percentage": 95, "resets_at": now - 60},
+            "seven_day": {"used_percentage": 70, "resets_at": now + 86400}}}
+        try:
+            self.assertEqual({"5h": 100.0, "7d": 30.0}, C._quota_windows())
+            self.assertEqual(30.0, C._quota_pct())
+            self.assertEqual(4, C.quota_ceiling(C._quota_pct()))
+            self.assertIsNone(C.quota_ceiling(80.0), "the top rung cuts nothing")
+        finally:
+            limits.claude_plan_limits = saved
 
 
 class InProcessCapHolds(_Patched):
@@ -172,12 +199,13 @@ class InProcessWorkersCapTheCrew(_Patched):
         self.assertTrue(p["in_process"])
         self.assertTrue(any("rotating roles" in n for n in p["notes"]), p["notes"])
 
-    def test_default_is_three_everywhere(self):
-        """2026-11-10 (final): 3 workers on every engagement without a hunt_agents line."""
-        self.assertEqual(3, C.DEFAULT_HUNT_AGENTS)
-        p = self.plan(10.0, in_process=True, default=3)
-        self.assertEqual(3, p["agents"])
-        self.assertIn("default 3", p["source"])
+    def test_default_is_six_everywhere(self):
+        """2026-11-20: 6 workers on every engagement without a hunt_agents line, walked
+        down by the quota ladder (was 3 flat since 2026-11-10)."""
+        self.assertEqual(6, C.DEFAULT_HUNT_AGENTS)
+        p = self.plan(10.0, in_process=True, default=6)
+        self.assertEqual(6, p["agents"])
+        self.assertIn("default 6", p["source"])
 
     def test_operator_override_lifts_the_in_process_cap(self):
         """2026-11-10: operator chose speed — an explicit hunt_agents wins over the cap."""
@@ -303,3 +331,41 @@ class TheEngagementNumberOutranksTheClientRow(unittest.TestCase):
 
     def test_the_hard_max_still_binds_whoever_asks(self):
         self.assertEqual(self._plan("generic", 10_000)["agents"], C.HARD_MAX)
+
+
+class TheQuotaLadderCanBeOptedOutOfPerEngagement(_Patched):
+    """Operator directive 2026-11-23: with the weekly window about to reset, the quota is
+    spend-it-or-lose-it, so an engagement may keep its full crew instead of tapering.
+    The opt-out is per-engagement on purpose: editing QUOTA_LADDER would raise the crew on
+    every other engagement and every later session too."""
+
+    def test_the_ladder_still_cuts_when_the_flag_is_absent(self):
+        p = self.plan(0.5, profile={"hunt_agents": 6}, credits=31.0, in_process=True)
+        self.assertEqual(p["agents"], 4, "31% of the plan left is the (30, 4) rung")
+
+    def test_the_flag_keeps_the_full_crew(self):
+        p = self.plan(0.5, credits=31.0, in_process=True, profile={
+            "hunt_agents": 6, "hunt_agents_ignore_quota_ladder": True})
+        self.assertEqual(p["agents"], 6)
+
+    def test_the_override_says_what_the_ladder_would_have_done(self):
+        """The cut has to stay visible, or the operator cannot see what they overrode."""
+        p = self.plan(0.5, credits=31.0, in_process=True, profile={
+            "hunt_agents": 6, "hunt_agents_ignore_quota_ladder": True})
+        note = " ".join(p["notes"])
+        self.assertIn("quota ladder would allow 4", note)
+        self.assertIn("overridden to 6", note)
+
+    def test_the_hard_max_is_not_opted_out_of(self):
+        """A quota opt-out is not a licence to exceed HARD_MAX."""
+        p = self.plan(0.5, credits=31.0, in_process=True, profile={
+            "hunt_agents": 99, "hunt_agents_ignore_quota_ladder": True})
+        self.assertEqual(p["agents"], C.HARD_MAX)
+
+    def test_the_flag_cannot_raise_a_crew_the_ladder_was_not_cutting(self):
+        """With a full plan the ladder's top rung is None: the flag must be a no-op."""
+        a = self.plan(0.5, credits=95.0, in_process=True, profile={"hunt_agents": 5})
+        b = self.plan(0.5, credits=95.0, in_process=True, profile={
+            "hunt_agents": 5, "hunt_agents_ignore_quota_ladder": True})
+        self.assertEqual(a["agents"], b["agents"])
+        self.assertNotIn("quota ladder would allow", " ".join(b["notes"]))

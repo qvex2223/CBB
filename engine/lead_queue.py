@@ -617,7 +617,16 @@ def close(path: str, verdict: str, note: str) -> int:
     if not p.is_absolute():
         eng = resolve_engagement()
         p = (eng / path) if eng and not p.exists() else p
-    if not p.exists() or p.parent.name not in ("leads", "primitives"):
+    if not p.exists():
+        print(f"not a lead/primitive file: {path}")
+        return 2
+    # An item is whatever funnel.py says it is, not whatever sits directly in the
+    # tier directory: a folder-form item (`primitives/<slug>/README.md`) has its
+    # slug as a parent. Asking funnel keeps close() and the queue from disagreeing
+    # about the same file, and still refuses a tier's own README (never an item).
+    tier = p.parent if p.parent.name in ("leads", "primitives") else p.parent.parent
+    if tier.name not in ("leads", "primitives") or p.resolve() not in {
+            q.resolve() for q in funnel.tier_items(tier)}:
         print(f"not a lead/primitive file: {path}")
         return 2
     text = p.read_text(encoding="utf-8")

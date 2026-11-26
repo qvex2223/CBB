@@ -17,15 +17,16 @@ Autonomous hunt loop with deterministic scope safety and configurable checkpoint
 /autopilot targets.txt                   # multiple targets — one domain per line in the file
 ```
 
-## Orchestrator + 3 workers, and not more
+## Orchestrator + the crew `cbh crew` sizes
 
 `/autopilot` runs the same shape as every other armed hunt (operator directive
 2026-10-16): **you orchestrate and stay out of the request path** — plan, merge,
-`notes.md`, the ledger, the `/remember` calls — and up to **three** concurrent
-workers fire. Default crew: Scout · Hunter · Freeroam; `"hunt_agents": N` in the
-engagement's `profile.json` overrides it. Past three workers, context compaction
-can fail with nothing to roll back to — the merge reads truncated output and no
-artefact says which half is missing. See `/parallel` for the why.
+`notes.md`, the ledger, the `/remember` calls — and the workers fire. The crew is
+**6 at a full plan and shrinks as the plan runs out** (operator directive 2026-11-20,
+`engine/crew.py` quota ladder); `"hunt_agents": N` in the engagement's `profile.json`
+overrides the 6. Fill every free slot. Above three in-process workers, keep each
+hand-back short (counts, verdict, file paths): compaction truncates a long one and the
+merge reads half an answer. See `/parallel` for the why.
 
 ## Session Isolation (Important)
 

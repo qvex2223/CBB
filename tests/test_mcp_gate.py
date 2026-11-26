@@ -56,6 +56,33 @@ class McpGate(unittest.TestCase):
         p = self.memdir / "audit.jsonl"
         return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
 
+    # ------------------------------------------- Claude Code from the repo root
+    # 2026-11-20: the repo root is where Claude Code is launched (memory, .mcp.json), and
+    # there a browser call resolved no engagement and went through the "lab work stays
+    # free" branch: no scope, no pacing, no audit. Now the URL's own scope decides.
+    def test_from_outside_the_engagement_an_in_scope_url_is_gated_and_audited(self):
+        outside = self.root / "elsewhere"
+        outside.mkdir()
+        env = {"CBH_TARGETS_ROOT": str(self.root / "Targets")}
+        self.assertIsNone(self.run_gate("mcp__playwright__browser_navigate",
+                                        {"url": "https://www.acme.com/"}, cwd=outside, env=env))
+        rows = self.audit_rows()
+        self.assertTrue(rows, "an in-scope navigation from the repo root must be audited")
+        self.assertEqual("mcp__playwright__browser_navigate", rows[-1]["tool"])
+
+    def test_from_outside_an_armed_sessions_engagement_still_refuses_off_scope(self):
+        outside = self.root / "elsewhere"
+        outside.mkdir()
+        env = {"CBH_TARGETS_ROOT": str(self.root / "Targets")}
+        sessions = self.memdir / "sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        (sessions / "mode-t.json").write_text(json.dumps(
+            {"armed": True, "since": "2026-11-20T00:00:00+00:00", "engagement": "acme"}))
+        d = self.run_gate("mcp__playwright__browser_navigate",
+                          {"url": "https://evil.example/"}, cwd=outside, env=env)
+        self.assertIsNotNone(d)
+        self.assertEqual("deny", d["permissionDecision"])
+
     # ---------------------------------------------------------------- burp
     def test_burp_send_to_an_out_of_scope_host_is_denied(self):
         d = self.run_gate("mcp__burpmcp__http1-send",

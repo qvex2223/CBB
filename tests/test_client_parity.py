@@ -72,8 +72,10 @@ def _eng(tmp):
 class ByDesign(unittest.TestCase):
     """The only two differences there may be."""
 
-    def test_crew_size_differs(self):
-        self.assertEqual(3, CL.crew("claude"))
+    def test_crew_size_is_six_at_a_full_plan_for_both(self):
+        """2026-11-20: Claude Code also starts at 6; engine/crew.py's quota ladder walks
+        the Claude number down as the plan runs out, the generic row is never cut."""
+        self.assertEqual(6, CL.crew("claude"))
         self.assertEqual(6, CL.crew("generic"))
 
     def test_orchestrator_may_send_differs(self):

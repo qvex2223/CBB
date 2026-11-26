@@ -381,3 +381,40 @@ class HeadingVerdicts(unittest.TestCase):
         for f in ("leads/bmid-auth-request-jwt-hs256.md",
                   "primitives/fa-gateway-route-existence-oracle.md"):
             self.assertIn(f, files, f)
+
+
+class CloseAcceptsFolderFormItems(unittest.TestCase):
+    """`cbh leads close` must accept every shape funnel.py calls an item.
+
+    Measured 2026-11-25: a worker could not close
+    `primitives/<slug>/README.md` because close() checked
+    `p.parent.name`, so it hand-wrote the status banner instead. funnel.tier_items
+    returns exactly that path, so the queue and close() disagreed about one file.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.prims = Path(self.tmp) / "primitives"
+        (self.prims / "folder-item").mkdir(parents=True)
+        self.folder_item = self.prims / "folder-item" / "README.md"
+        self.folder_item.write_text("# folder item\n\nbody\n", encoding="utf-8")
+        self.flat_item = self.prims / "flat-item.md"
+        self.flat_item.write_text("# flat item\n\nbody\n", encoding="utf-8")
+        self.tier_readme = self.prims / "README.md"
+        self.tier_readme.write_text("# primitives\n\ntier instructions\n", encoding="utf-8")
+
+    def tearDown(self):
+        __import__('shutil').rmtree(self.tmp, ignore_errors=True)
+
+    def test_folder_form_item_closes(self):
+        self.assertEqual(LQ.close(str(self.folder_item), "exhausted", "why"), 0)
+        self.assertIn("**Status:** EXHAUSTED", self.folder_item.read_text(encoding="utf-8"))
+
+    def test_flat_item_still_closes(self):
+        self.assertEqual(LQ.close(str(self.flat_item), "refuted", "why"), 0)
+        self.assertIn("**Status:** REFUTED", self.flat_item.read_text(encoding="utf-8"))
+
+    def test_tier_readme_is_never_an_item(self):
+        before = self.tier_readme.read_text(encoding="utf-8")
+        self.assertEqual(LQ.close(str(self.tier_readme), "proven", "no"), 2)
+        self.assertEqual(self.tier_readme.read_text(encoding="utf-8"), before)
