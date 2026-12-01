@@ -41,6 +41,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "engine"))
 
+import capability  # the one supply/demand count, shared with chain_graph
 import funnel  # the one definition of a funnel item
 import autonomy  # the closed list of reasons a vector may still be parked
 
@@ -61,6 +62,11 @@ CLOSURE_WORDS = ("closed", "exhausted", "refuted", "killed", "dead", "proven", "
                  "duplicate", "superseded", "merged", "promoted", "withdrawn", "adjudicated",
                  "verified negative", "not a finding", "no finding")
 BLOCKED_WORDS = ("blocked",)
+# Closure words that mean a capability was actually obtained. `refuted`/`killed`/`dead` and
+# the negative verdicts are closures too, but they supply nothing: the `gives` line of a
+# refuted item names what the lane failed to show.
+SUPPLYING_CLOSURES = ("closed", "proven", "reported", "promoted", "verified", "duplicate",
+                      "superseded", "merged", "adjudicated")
 # STALLED is deliberately absent from both lists above: the lane did not answer the lead, so
 # the lead is neither closed nor held back — it is workable, with a mark on the row.
 STALLED_WORDS = ("stalled",)
@@ -189,11 +195,57 @@ def _is_needs_retry(text: str) -> bool:
     so it does not immediately re-top the queue and meet the same wall.
     """
     return any(b.startswith(RETRY_WORDS) for b in _banners(text))
-CHAIN_RE = re.compile(r"^\*\*Chain:\*\*(.*)$", re.M)
+# One marker for the chain line, shared with `cbh chain-graph`: the bold is optional.
+# This module required `**Chain:**` while the graph accepted `Chain:`, so nine items in
+# this corpus carried an annotation the graph read and the queue could not see.
+CHAIN_RE = capability.CHAIN_RE
+# `needs `nothing`` is this workspace's way of writing "no further capability". ONE table,
+# in engine/capability.py: this module had a second, shorter one, so `nothing-else` and
+# `nothing-we-do-not-have` counted here as capabilities nobody supplies while the graph
+# knew better.
+NO_NEED = capability.NO_NEED
 NEEDS_RE = re.compile(r"needs\s+((?:`[^`]+`(?:\s*(?:\+|,|and|&)\s*)?)+)", re.I)
 SLUG_RE = re.compile(r"`([^`]+)`")
-ACCOUNT_SLUG_RE = re.compile(r"(session|account|login|authenticated|identity|-jar\b|cabinet|"
+# `(?<!un)authenticated`: `indoit-unauthenticated-render` matched `authenticated` and was
+# briefed as REGISTER FIRST — the slug says the opposite, it needs NO account. `-jar` is gone
+# from this table: a cookie jar is the artefact of a session, and the session slug that a
+# registration could actually produce is the one worth naming (`wbaas-solved-jar-on-dev` is
+# obtained by solving a challenge, not by registering).
+ACCOUNT_SLUG_RE = re.compile(r"(session|account|login|(?<!un)authenticated|identity|cabinet|"
                              r"bearer|signed-in|logged-in)", re.I)
+# A credential NO registration can mint, because it belongs to someone else: that is
+# `other-user-data` on the safety floor, not a lane. Measured 2026-11-26:
+# `esia-state-value-of-another-session` was printed as REGISTER FIRST.
+FOREIGN_CRED_RE = re.compile(r"(another|other-user|other_user|victim|someone|foreign|"
+                             r"cross-account|cross-user|second-user|third-party)", re.I)
+# An object ON an account we already hold is not a missing account: `cbh identity new` would
+# mint a second account and still not produce the object. `active-paid-delivery-on-own-account`
+# is the shape — it wants a real own object, which is what the object ledger is for.
+OWN_OBJECT_RE = re.compile(r"(own[-_ ]account|own[-_ ]profile|on[-_ ]our[-_ ]account)", re.I)
+# Tokens that carry NO qualification beyond "a logged-in session on this target". A slug built
+# only from these plus the engagement's own name (`sn-account-session`) is asking for a plain
+# session, not for a role we would have to register for. Measured 2026-11-26 on social1:
+# `sn-account-session` names no ROLE_WORD, so `_account_need` returned it as unmet, and ~400
+# lead files declaring it were printed REGISTER FIRST while the engagement held three live
+# sessions. Three consecutive lanes were spent discovering the item was already measured.
+GENERIC_SESSION_WORDS = frozenset({
+    "session", "account", "login", "authenticated", "identity", "cabinet", "bearer",
+    "signed", "logged", "in", "any", "plain", "valid", "live", "held", "new", "own",
+    "web", "api", "mobile", "app", "site", "a",
+})
+
+
+def _eng_tokens(eng: Path) -> frozenset[str]:
+    """Name tokens of the engagement itself, e.g. `standoff365/social1` -> {standoff365,
+    social, sn}. A slug may name its own target without that counting as a qualifier."""
+    toks: set[str] = set()
+    for part in eng.parts[-2:]:
+        for t in re.split(r"[^a-z0-9]+", part.lower()):
+            if t:
+                toks.add(t)
+    return frozenset(toks)
+
+
 ROLE_WORDS = ("buyer", "seller", "supplier", "partner", "pvz", "courier", "business", "bank",
               "zakupki", "admin", "employee", "merchant", "customer", "user", "mattermost")
 CLASS_WORDS = [  # (regex on name + title + `gives`, class key in reward_by_class)
@@ -329,20 +381,80 @@ def cut(text: str, limit: int) -> str:
     return head.rstrip(" ,.;:—-") + " …"
 
 
+# The chain grammar and the capability graph live in `engine/capability.py`, which
+# `engine/chain_graph.py` reads too. Two counts of one fact is one count too many: on
+# acmeshop the graph said `zakupki-authenticated-session` unblocks 7 items while this
+# queue said `0 wait on an account`, on the same corpus, in the same minute.
+def _chain_parts(text: str) -> tuple[list[str], list[str]]:
+    return capability.chain_parts(text)
+
+
 def _needs(text: str) -> list[str]:
-    chains = CHAIN_RE.findall(text)
-    if not chains:
+    return capability.chain_parts(text)[0]
+
+
+def _needs_words(text: str) -> list[str]:
+    """Everything backticked in the needs half of the CURRENT chain line, prose included.
+
+    The graph can only use a reusable slug, but the ACCOUNT band reads a credential the
+    item names, and plenty of older write-ups name it in prose: bizone/factorco's
+    `needs `authenticated session on online.factorco.example`` is a missing account in any
+    reading, and grading it on `capability.CAP_RE` alone lost the REGISTER FIRST mark that
+    tells the next lane to go and get the session first.
+    """
+    line = capability.chain_line(text)
+    if not line:
         return []
-    m = NEEDS_RE.search(chains[-1])
-    return SLUG_RE.findall(m.group(1)) if m else []
+    m = NEEDS_RE.search(line)
+    if not m:
+        # NEEDS_RE wants backticks right after `needs`; a prose line with the slug further
+        # along still has to be read, so fall back to the whole needs half.
+        half = re.split(r"gives", line, maxsplit=1, flags=re.I)[0]
+        return [c for c in SLUG_RE.findall(half) if c.lower() not in NO_NEED]
+    return [c for c in SLUG_RE.findall(m.group(1)) if c.lower() not in NO_NEED]
 
 
-def _account_need(slugs: list[str], held: set[str]) -> str | None:
-    """The unmet account slug, or None when nothing account-shaped is missing."""
+def _gives(text: str) -> list[str]:
+    return capability.chain_parts(text)[1]
+
+
+def _account_need(slugs: list[str], held: set[str],
+                  eng_tokens: frozenset[str] = frozenset()) -> str | None:
+    """The unmet account slug, or None when nothing account-shaped is missing.
+
+    The old fallback was `or ["user"]`: an account-shaped slug naming no known ROLE_WORD
+    was graded against the role `user`, and `accounts_held` adds a bare `user` for any
+    engagement that holds one session at all, so EVERY such slug read as held. Measured
+    2026-11-26 on acmeshop (held: buyer, user): `pvz-login-sms-send` and
+    `pvz-partner-account` were swallowed that way, the queue reported `0 wait on an
+    account`, and 21 items whose only blocker was one of three credentials were ranked as
+    ordinary workable lanes that each lane then could not finish.
+
+    Now a slug counts as met only when a role word it NAMES is held. A slug naming no role
+    word at all is unmet: the engagement cannot show it holds a credential it cannot name.
+    """
     for s in slugs:
         if not ACCOUNT_SLUG_RE.search(s):
             continue
-        roles = [w for w in ROLE_WORDS if w in s.lower()] or ["user"]
+        if FOREIGN_CRED_RE.search(s) or OWN_OBJECT_RE.search(s):
+            # Not a registration lane: the first belongs to another user, the second needs an
+            # object on an account we already hold.
+            continue
+        roles = [w for w in ROLE_WORDS if w in s.lower()]
+        if not roles:
+            # Nothing to match on. `buyer-session-held` style slugs name their role; one
+            # that does not is USUALLY a credential this engagement has not shown it holds.
+            # The exception is a slug with no qualifier at all beyond the account words and
+            # the engagement's own name: `sn-account-session` means "a logged-in social-network user",
+            # which a held session satisfies by definition. A slug keeping any other token
+            # (`esia-state-value`, `wbaas-solved-jar`) still reads as unmet, because the
+            # engagement cannot show it holds a credential it had to qualify.
+            rest = {t for t in re.split(r"[^a-z0-9]+", s.lower()) if t}
+            rest -= GENERIC_SESSION_WORDS
+            rest -= eng_tokens
+            if not rest and held:
+                continue
+            return s
         if not any(r in held for r in roles):
             return s
     return None
@@ -454,14 +566,68 @@ def _age_days(path: Path) -> int:
     return max(0, int((_now_ts() - path.stat().st_mtime) // 86400))
 
 
+# How much of a blocked item's reward a supplier inherits. Half: the capability is a step
+# toward that payout, not the payout. Seven items of 50,000 add 175,000 to the lane that
+# supplies their missing credential, which puts it above a 150,000 primitive nobody has
+# touched for 20 days — which is the order the doctrine asks for and the order the queue
+# did not produce.
+UNBLOCK_SHARE = 0.5
+
+
+def _rank_by_what_it_unblocks(rows: list[dict], graph_rows: list[dict]) -> None:
+    """Add to each row what it would unblock, and fold that into its score, in place.
+
+    The queue ranked every item on its OWN payout and staleness, so a lane that would free
+    seven other items ranked below a stale primitive that frees none. `cbh chain-graph`
+    already knew the demand (`MISSING <cap> — unblocks 7 item(s)`) and nothing read it on
+    the way into a brief. Measured 2026-11-26 on acmeshop: three capabilities blocked 21
+    items while the printed NEXT list was led by 20-day-old primitives.
+
+    `capability.reach` makes the count TRANSITIVE, which is the difference between 3 and 8
+    on `pvz-login-sms-send`: it gives `pvz-partner-account`, which six further items need.
+    A capability an open primitive or a proven closure already supplies is not demand.
+    """
+    have = capability.closure(graph_rows)
+    blocked = capability.demand(graph_rows, have)
+    reward_of = {r["file"]: int(r.get("reward") or 0) for r in rows}
+    cache: dict[str, set[str]] = {}
+    for r in rows:
+        freed: set[str] = set()
+        for cap in r.get("gives") or []:
+            if cap not in blocked:
+                continue
+            if cap not in cache:
+                cache[cap] = capability.reach(graph_rows, have, cap)
+            freed |= cache[cap]
+        freed.discard(r["file"])
+        # Narrowed to the items this queue actually hands out: a `findings/` file the graph
+        # knows is not a lane, and a PARKED item does not become workable just because this
+        # capability arrives — its blocker is one of `cbh autonomy`'s four reasons. So the
+        # row says "n workable item(s)", which is smaller than `cbh chain-graph`'s reach for
+        # the same capability and means something different: work freed NOW.
+        freed &= set(reward_of)
+        if not freed:
+            continue
+        r["unblocks"] = len(freed)
+        r["unblocks_reward"] = sum(reward_of[f] for f in freed)
+        r["score"] = int(r["score"] + UNBLOCK_SHARE * r["unblocks_reward"])
+
+
 def scan(eng: Path) -> dict:
     prof = _profile(eng)
     rewards = {k.lower(): v for k, v in (prof.get("reward_by_class") or {}).items()}
     down = {k.lower() for k in (prof.get("downrank_classes") or {})}
     held = accounts_held(eng)
+    eng_toks = _eng_tokens(eng)
     self_reg = bool(prof.get("self_registration", True))
     items, closed, blocked, stalled, undeclared, needs_acct = [], 0, 0, 0, 0, []
     needs_retry = 0
+    # Graph input: `capability.item_rows` walks the SAME files `cbh chain-graph` walks —
+    # findings/ included, which this queue does not rank but which supply capabilities, and
+    # closed items flagged by this module's own banner reader. Building the rows from the
+    # queue's own loop instead left findings out and reported `unblocks 3` where the graph
+    # said 8, which is the disagreement this module was supposed to end.
+    graph_rows = capability.item_rows(eng, closed_of=_is_closed)
     for kind in ("primitives", "leads"):
         # `funnel.tier_items` is the one definition of what an item is: flat `<slug>.md`
         # plus the folder-per-item write-up, and never the tier's own README. A bare
@@ -470,14 +636,28 @@ def scan(eng: Path) -> dict:
         # yolk-lk's 22 primitives. Measured 2026-11-13.
         for f in funnel.tier_items(eng / kind):
             text = f.read_text(encoding="utf-8", errors="ignore")
+            cneeds, cgives = _chain_parts(text)
             if _is_closed(text):
                 closed += 1
                 continue
             title = (text.splitlines() or [""])[0].lstrip("# ").strip()
-            slugs = _needs(text)
-            unmet = _account_need(slugs, held)
-            gives = " ".join(SLUG_RE.findall(CHAIN_RE.findall(text)[-1].split("gives", 1)[-1])) \
-                if CHAIN_RE.findall(text) and "gives" in CHAIN_RE.findall(text)[-1] else ""
+            slugs, give_list = cneeds, cgives
+            # Graph slugs first, then the line's words: an account named in prose is still
+            # an account this engagement does not hold.
+            needs_words = _needs_words(text)
+            unmet = (_account_need(slugs, held, eng_toks)
+                     or _account_need(needs_words, held, eng_toks))
+            # Class inference reads the chain line's WORDS, not its graph slugs. The two
+            # differ on purpose: `capability.CAP_RE` only matches a reusable slug
+            # (`[a-z0-9][a-z0-9._-]*`), because prose cannot be matched across files, while
+            # the class of an item is often stated in that prose. Measured 2026-11-26 on
+            # bizone/factorco: `**Chain:** needs `authenticated session on
+            # online.factorco.example` · gives `victim TOTP seed -> 2FA bypass -> ATO``
+            # carries no slug at all, so taking the class from the slugs alone dropped that
+            # lead from `ato` to `other` and its score from 1,200,000 to 100,000.
+            gives = " ".join(SLUG_RE.findall(
+                re.split(r"gives", capability.chain_line(text), maxsplit=1, flags=re.I)[-1])) \
+                if "gives" in capability.chain_line(text).lower() else ""
             decl = declared_class(text)
             cls = decl or _class_of(funnel.item_name(f), f"{title} {gives}")
             reward = declared_band(text) or \
@@ -487,7 +667,14 @@ def scan(eng: Path) -> dict:
             if cls in down:
                 score *= 0.2
             row = {"file": str(f.relative_to(eng)), "kind": kind[:-1], "class": cls,
-                   "reward": reward, "age_days": age, "needs": slugs, "title": cut(title, 140),
+                   "reward": reward, "age_days": age, "needs": slugs, "gives": give_list,
+                   # The chain line's words, prose included. `needs` holds only reusable
+                   # slugs (the graph cannot match prose across files), but the skill ladder
+                   # scores TEXT: `engine/autohunt.py` feeds `needs` into its blob, so an
+                   # item whose line reads ``needs `authenticated session on host`` lost
+                   # `hunt-session` from its brief when the slug reading emptied that list.
+                   "needs_text": needs_words,
+                   "title": cut(title, 140),
                    "score": int(score), "class_declared": bool(decl)}
             park = _holds_back(text, eng)
             if park:
@@ -526,7 +713,12 @@ def scan(eng: Path) -> dict:
                     needs_acct.append(row)
             if not row.get("blocked") and row not in needs_acct:
                 items.append(row)
-    items.sort(key=lambda r: -r["score"])
+    _rank_by_what_it_unblocks(items + needs_acct, graph_rows)
+    # Ties broken by file, not by the order the tier happened to be walked in. Two items on
+    # 600,000 (`password-reset-guid-surface` and `idor-organizationid-query-params` on
+    # bizone/factorco) swapped places in a replay purely because the walk order
+    # changed, which reads as a decision moving when nothing decided anything.
+    items.sort(key=lambda r: (-r["score"], r["file"]))
     unlock: dict[str, list] = {}
     for r in needs_acct:
         unlock.setdefault(r["unmet_account"], []).append(r)
@@ -557,9 +749,15 @@ def _precedent(file_rel: str, limit: int = 1) -> str:
 
 
 def render(q: dict, top: int) -> str:
+    reg_first = sum(1 for r in q["open"] if r.get("register_first"))
     out = [f"LEAD QUEUE — {q['engagement']}: {len(q['open'])} workable · "
            f"{sum(len(v) for v in q['needs_account'].values())} wait on an account · "
-           f"{q['blocked']} parked · {q['closed']} closed"
+           # Counted and printed since 2026-11-26: an unmet credential that this programme
+           # lets us register is the lane's first step, and the count was nowhere on the
+           # screen while `_account_need`'s `or ["user"]` fallback was silently reporting
+           # zero of them.
+           + (f"{reg_first} need an account FIRST · " if reg_first else "")
+           + f"{q['blocked']} parked · {q['closed']} closed"
            + (f" · {q['stalled']} stalled (counted in workable)" if q.get("stalled") else "")
            + (f" · {q['undeclared_block']} undeclared block(s), now workable"
               if q.get("undeclared_block") else ""),
@@ -584,8 +782,13 @@ def render(q: dict, top: int) -> str:
             if r.get("register_first") else ""
         und = " · BLOCKED banner, no `**Park:**` declaration — workable, fire it" \
             if r.get("undeclared_block") else ""
+        # What this lane frees, so a worker can see it is a capability lane and not just a
+        # cheap lead: the score already carries UNBLOCK_SHARE of that reward.
+        unb = (f" · UNBLOCKS {r['unblocks']} workable item(s) worth "
+               f"{r['unblocks_reward']:,} — this is the capability lane") \
+            if r.get("unblocks") else ""
         out.append(f"  {r['score']:>8}  [{r['kind']}/{r['class']} ≤{r['reward']:,}]"
-                   f"{stale}{retry}{reg}{und}  {r['file']}")
+                   f"{unb}{stale}{retry}{reg}{und}  {r['file']}")
         # Paid precedent for THIS lane, unasked. `cbh report-intel` was named in 103 worker
         # briefs in session a0053cc0 and run zero times, because it needs a dataset path and
         # an invented query; here the query comes from the lead file itself. A hint printed

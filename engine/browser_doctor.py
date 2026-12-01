@@ -67,7 +67,7 @@ def running_playwright_servers() -> list[dict]:
     headless are all bound at start. On 2026-11-12 this command printed "direct marker
     present — browser goes direct" while the live server carried
     `--proxy-server http://127.0.0.1:8080 --isolated`, because it had been started
-    outside the engagement folder and resolved no engagement; mail.ru RSTs a MITM'd
+    outside the engagement folder and resolved no engagement; webmail.example RSTs a MITM'd
     connection, so a whole lane burned on net::ERR_TOO_MANY_RETRIES before anyone read
     the process arguments. So read them here.
     """
@@ -106,9 +106,51 @@ def running_playwright_servers() -> list[dict]:
             "isolated": "--isolated" in args,
             "headless": "--headless" in args,
             "output_dir": _flag_value("--output-dir"),
+            # WHICH profile this server holds. Without it the doctor could say a lane was
+            # running and still not say what it had bound, so a lane that needed one
+            # account's profile could not tell whether the live server was the thing in its
+            # way. Measured 2026-11-26: three firefox servers were up, one of them 929
+            # minutes old holding browser-profile-firefox-buyer1, and the doctor named none
+            # of the profiles.
+            "user_data_dir": _flag_value("--user-data-dir"),
+            "storage_state": _flag_value("--storage-state"),
+            "browser": _flag_value("--browser"),
             "started_at": started,
         })
     return found
+
+
+def profile_holders(servers: list[dict], lanes: list[dict]) -> list[dict]:
+    """Cross-check what the live servers hold against what the lock files claim.
+
+    Three states matter to a lane that wants a profile, and only the first of them was
+    visible before: a profile held by a server AND locked (the honest busy case), a
+    profile a server holds with NO lock (the lock was disabled or broken underneath it -
+    `runtime/browser-lock.mjs` will hand the profile to the next acquirer while a browser
+    is still in it, which is the Chromium/Firefox singleton stall this workspace already
+    paid 19 killed lanes for), and a lock held by a pid that is not one of the live MCP
+    servers (an operator-login window, or a server started outside this launcher).
+    """
+    by_dir: dict[str, dict] = {}
+    for s in servers:
+        d = (s.get("user_data_dir") or "").rstrip("/")
+        if d:
+            by_dir.setdefault(d, s)
+    out: list[dict] = []
+    seen: set[str] = set()
+    for lane in lanes:
+        d = lane["profile"].rstrip("/")
+        seen.add(d)
+        srv = by_dir.get(d)
+        out.append({"profile": d, "lock_pid": lane["pid"], "lane": lane,
+                    "server_pid": srv["pid"] if srv else None,
+                    "state": "locked-and-served" if srv else "locked-by-other-process"})
+    for d, srv in by_dir.items():
+        if d in seen or srv.get("isolated"):
+            continue
+        out.append({"profile": d, "lock_pid": None, "lane": None,
+                    "server_pid": srv["pid"], "state": "served-without-lock"})
+    return out
 
 
 def collect() -> dict:
@@ -128,6 +170,7 @@ def collect() -> dict:
     # report `headless` while the configured server was headed, and the other way round
     # — a property of a process it cannot see, stated as fact.
     mcp_env = mcp_server_env()
+    servers = running_playwright_servers()
     headed_client = (os.environ.get("CBH_PLAYWRIGHT_HEADED") == "1"
                      or mcp_env.get("CBH_PLAYWRIGHT_HEADED") == "1")
     return {
@@ -152,7 +195,8 @@ def collect() -> dict:
         "isolated": os.environ.get("CBH_PLAYWRIGHT_ISOLATED") == "1",
         "mcp_cli": (REPO / "runtime" / "node_modules" / "@playwright" / "mcp" / "cli.js").exists(),
         "lanes": browser_state.live_lanes(),
-        "running_servers": running_playwright_servers(),
+        "running_servers": servers,
+        "profile_holders": profile_holders(servers, browser_state.live_lanes()),
     }
 
 
@@ -203,12 +247,15 @@ def render(d: dict) -> list[str]:
         age = _age(s["started_at"])
         out.append(f"  live mcp server   pid {s['pid']}  {route}  ·  {mode}  ·  {window}"
                    f"{'  ' + age if age else ''}")
+        if s.get("user_data_dir"):
+            out.append(f"                    holds {s['user_data_dir']}"
+                       f"{'  (' + s['browser'] + ')' if s.get('browser') else ''}")
         if s["proxy"] and (d["direct_marker"] or caido["browser_uses_it"] is False):
             out.append("    -> MISMATCH: this engagement asks for the direct lane but the RUNNING "
                        "server carries")
             out.append("       --proxy-server. The flags above are what the browser actually "
                        "uses; the marker and")
-            out.append("       .mcp.json only bind at start. Through Caido, mail.ru RSTs the "
+            out.append("       .mcp.json only bind at start. Through Caido, webmail.example RSTs the "
                        "connection and every")
             out.append("       navigation dies as net::ERR_TOO_MANY_RETRIES. Restart the "
                        "playwright MCP server.")
@@ -225,7 +272,7 @@ def render(d: dict) -> list[str]:
     out.append(f"  chrome            {d['chrome'] or 'NOT FOUND — falling back to Playwright'
                                                     ' bundled Chromium'}")
     if not d["chrome"]:
-        out.append("    -> some targets (mail.ru) RST the bundled Chromium but load in installed "
+        out.append("    -> some targets (webmail.example) RST the bundled Chromium but load in installed "
                    "Chrome.")
     out.append(f"  display           {d['display'] or 'none'}"
                f"  ->  {'headless' if d['headless'] else 'headed window'}")
@@ -252,16 +299,46 @@ def render(d: dict) -> list[str]:
     if not d["mcp_cli"]:
         out.append("  playwright mcp    MISSING — run `npm ci` in runtime/")
     lanes = d["lanes"]
+    holders = d.get("profile_holders") or []
     if not lanes:
-        out.append("  live lanes        none — the profile is free")
+        served = [h for h in holders if h["state"] == "served-without-lock"]
+        if served:
+            # "the profile is free" was printed on 2026-11-26 while a 929-minute-old server
+            # held an account profile, and the cleanup lane that read it then failed to bind
+            # that profile. A free lock is not a free profile.
+            out.append("  live lanes        no LOCK held, but a live server holds a persistent "
+                       "profile — NOT free:")
+            for h in served:
+                out.append(f"    -> pid {h['server_pid']} holds {h['profile']} with no lock "
+                           "file. The next lane's lock will")
+                out.append("       succeed and its browser will then stall behind the running "
+                           "one's singleton. Stop that")
+                out.append("       server (or reconnect `playwright` in /mcp) before binding "
+                           "this profile.")
+        else:
+            out.append("  live lanes        none — no lock held and no live server holds a "
+                       "persistent profile")
     for lane in lanes:
         age = _age(lane["started_at"])
-        out.append(f"  live lane         {lane['engagement']}  pid {lane['pid']}  "
+        who = f"{lane['engagement']}/{lane['account']}" if lane.get("account") else lane["engagement"]
+        out.append(f"  live lane         {who}  pid {lane['pid']}  "
                    f"{lane['label']}{'  ' + age if age else ''}")
+        out.append(f"                    profile {lane['profile']}")
+        backing = next((h for h in holders if h["profile"] == lane["profile"].rstrip("/")), None)
+        if backing and backing["state"] == "locked-by-other-process":
+            out.append("    -> the lock's pid is NOT one of the live MCP servers: an "
+                       "operator-login window, or a")
+            out.append("       server started outside runtime/playwright-mcp.mjs. It still "
+                       "blocks this profile.")
         out.append("    -> one browser per profile. A second server does not queue, it waits "
                    "25 s and refuses.")
         out.append("       Another lane needs bbcurl, or CBH_PLAYWRIGHT_ISOLATED=1 for an "
                    "unauthenticated render.")
+        out.append(f"    -> to take it for a login: `cbh accounts login "
+                   f"{lane.get('account') or '<account>'} --force` (SIGTERMs a holder that is "
+                   "a browser")
+        out.append("       lane of this workspace and at least 30 min old; nothing else is "
+                   "ever signalled).")
     out.append("")
     out.append("  A failed navigation is diagnosed before it is retried: "
                "`cbh browser hint` reads an")
@@ -294,7 +371,7 @@ def _engagement_dir(program: str) -> Path | None:
 
 def login(program: str, url: str, cookie: str, port: int, wait_min: int,
           profile: Path | None = None, state: Path | None = None,
-          account: str = "") -> int:
+          account: str = "", force: bool = False, force_after: float | None = None) -> int:
     """Open a HEADED browser on the engagement's own profile so the operator can log in.
 
     The agent never sees the password: it picks the URL, the operator types into the
@@ -329,8 +406,15 @@ def login(program: str, url: str, cookie: str, port: int, wait_min: int,
     if account:
         # One profile per account (engine/accounts.py), remembered in identity.json.
         import accounts  # type: ignore
-        return accounts.login(eng, account, url, cookie, port=port, wait_min=wait_min)
+        return accounts.login(eng, account, url, cookie, port=port, wait_min=wait_min,
+                              force=force, force_after=force_after)
     profile = profile or eng / browser_state.profile_dir_name(_engine(mcp_server_env()))
+    # Same check for the engagement-wide profile: a holder is named before the launcher's
+    # 25 s wait, and only --force signals it.
+    import accounts  # type: ignore
+    rc = accounts.free_profile(profile, force=force, force_after=force_after)
+    if rc:
+        return rc
     state = state or eng / "browser-state.json"
     script = REPO / "scripts" / "operator-login.mjs"
     # The engine travels WITH the call: the operator's shell usually never exported it,
@@ -362,6 +446,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wait", type=int, default=15, help="login: minutes to wait")
     ap.add_argument("--account", default="",
                     help="login: this account's own profile (engine/accounts.py), e.g. buyer2")
+    ap.add_argument("--force", action="store_true",
+                    help="login: take the profile from a stale browser lane of this workspace")
+    ap.add_argument("--force-after", type=float, default=None, metavar="MIN",
+                    help="login: with --force, minimum lock age to signal (default 30)")
     args = ap.parse_args(argv)
 
     if args.command == "login":
@@ -372,7 +460,8 @@ def main(argv: list[str] | None = None) -> int:
         # engagement-wide profile.
         return login(args.program, args.url,
                      args.cookie or ("" if args.account else "refresh_token"),
-                     args.port, args.wait, account=args.account)
+                     args.port, args.wait, account=args.account,
+                     force=args.force, force_after=args.force_after)
 
     if args.command == "hint":
         from browser_hints import hint_for  # type: ignore

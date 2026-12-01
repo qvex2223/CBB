@@ -57,6 +57,36 @@ class Provisioning(Base):
         self.assertEqual(data["email"], ident["email"])
         self.assertEqual(oct(on_disk.stat().st_mode & 0o777), "0o600")
 
+    def test_provisioning_preserves_accounts_handed_over_by_the_operator(self):
+        """`cbh identity new` must never delete engine/accounts.py's registry.
+
+        Regression: on 2026-11-26 a provisioning run on social1 rewrote
+        identity.json with only the new record and wiped the operator's
+        logged-in accounts (vk0/vk1/vk0b) plus `browser_account`.
+        """
+        on_disk = self.proj / ID.IDENTITY_FILE
+        on_disk.write_text(json.dumps({
+            "accounts": {"vk0": {"role": "user"}, "vk1": {"role": "user"}},
+            "browser_account": "vk0",
+        }, indent=2) + "\n")
+        with mock.patch.object(ID, "_http_json", side_effect=self._mailtm_ok):
+            ident = ID.provision("https://app.acme.com/signup", start=self.proj)
+        self.assertEqual(ident["status"], "ready")
+        data = json.loads(on_disk.read_text())
+        self.assertEqual(sorted(data["accounts"]), ["vk0", "vk1"],
+                         "the accounts registry must survive provisioning")
+        self.assertEqual(data["browser_account"], "vk0")
+        self.assertEqual(data["email"], ident["email"],
+                         "the new identity must still be written")
+
+    def test_save_identity_lets_an_explicit_accounts_value_win(self):
+        on_disk = self.proj / ID.IDENTITY_FILE
+        on_disk.write_text(json.dumps({"accounts": {"old": {}}}) + "\n")
+        eng = ID._engagement(self.proj)
+        ID.save_identity(eng, {"status": "ready", "accounts": {"new": {}}})
+        self.assertEqual(list(json.loads(on_disk.read_text())["accounts"]), ["new"],
+                         "an explicit value from the caller must not be overwritten")
+
     def test_out_of_scope_host_refuses_without_any_network(self):
         with mock.patch.object(ID, "_http_json",
                                side_effect=AssertionError("network must not be touched")):

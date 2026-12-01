@@ -81,17 +81,41 @@ def strip_heredocs(cmd: str) -> str:
 # `assetfinder`, `asnmap`, `subfinder`, `grpcurl` and `interactsh-client` fired at
 # live targets without the gate ever seeing them. `nomore403` is the sharp one: one
 # invocation is dozens of bypass requests at a single path.
-SENDER_RE = re.compile(
-    r"(^|[\s;&|(])("
+_SENDER_NAMES = (
     r"bbcurl|zbbcurl|cbbcurl|curl|wget"
     r"|httpx|ffuf|katana|gau|waybackurls|nuclei|dalfox|gowitness"
     r"|subfinder|dnsx|amass|assetfinder|asnmap|tlsx|subzy|nomore403|grpcurl"
     r"|interactsh-client"
-    r"|sqlmap|nmap|nsupdate|bbscan|ws-probe|diffprobe"
-    r")([\s;&|)]|$)")
+    r"|sqlmap|nmap|nsupdate|bbscan|ws-probe|diffprobe")
+SENDER_RE = re.compile(r"(^|[\s;&|(])(" + _SENDER_NAMES + r")([\s;&|)]|$)")
 
 
 _SHELL_EXEC_RE = re.compile(r"(^|[\s;&|(])(bash|sh|zsh|dash|eval|xargs|parallel|watch|ssh)(\s|$)")
+
+# Asking whether a sender is INSTALLED is not sending. On 2026-11-30 the crew gate denied
+# the orchestrator `command -v whois || …; command -v dnsx >/dev/null && echo "dnsx: present"`
+# — a toolstand check, zero packets — because `dnsx` sat at a command boundary. A lookup
+# (`command -v`, `which`, `type`, `whereis`, `hash`, `man`) and a bare `--version`/`--help`
+# of a sender are removed before the sender search; anything after the next `;`, `&&`,
+# `||`, `|` or newline is still read, so `which curl && curl https://x` still sends.
+# A sender invoked by PATH (`/home/…/scripts/bbcurl -s https://…`, `./bbcurl …`) at a
+# command position. SENDER_RE wants the bare name after a separator, so this form was only
+# ever caught by accident — by a `which bbcurl;` earlier on the same line. A path that is
+# an ARGUMENT (`cat scripts/bbcurl`, `grep x scripts/bbcurl`) is not at a command position
+# and stays prose.
+_PATH_SENDER_RE = re.compile(
+    r"(?:^|[;&|(\n]|\b(?:then|do|else)\b)\s*(?:[A-Za-z_]\w*=\S*\s+)*"
+    r"(?:(?:timeout|nice|env|nohup|stdbuf)(?:\s+-\S+)*(?:\s+\d+\S*)?\s+)*"
+    r"[^\s=]*/(?:" + _SENDER_NAMES + r")(?=[\s;&|)]|$)", re.M)
+# `B=/…/scripts/bbcurl; … $B -s https://…` — the variable is the sender. Measured in the
+# 2026-11 transcripts: the most common way a lane wrapped bbcurl.
+_SENDER_VAR_RE = re.compile(
+    r"(?:^|[\s;&|(])([A-Za-z_]\w*)=['\"]?[^\s;&|'\"]*/(?:" + _SENDER_NAMES + r")['\"]?(?=[\s;&|)]|$)")
+_LOOKUP_RE = re.compile(
+    r"(^|[\s;&|(])(?:command\s+-[vV]|which|type(?:\s+-[aptP]+)?|whereis|hash|man)\s+[^;&|\n)]*")
+_VERSION_RE = re.compile(
+    r"(^|[\s;&|(])(?:\S*/)?[\w.-]+\s+(?:--version|-version|--help|-help|-h|-V)"
+    r"(?=\s*(?:\d?>\S*\s*)*(?:$|[;&|)\n]))")
 _QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 
 
@@ -104,11 +128,20 @@ def sends_request(cmd: str) -> bool:
     xargs, ssh ...) — then the quotes are the command and stay in.
     """
     text = strip_heredocs(cmd)
+    raw_unquoted = text          # assignments keep their quoted values: B="/…/bbcurl"
     if _SHELL_EXEC_RE.search(_QUOTED_RE.sub("''", text)):
         text = text.replace("'", " ").replace('"', " ")  # the quoted string IS the command
     else:
         text = _QUOTED_RE.sub("''", text)
-    return bool(SENDER_RE.search(text))
+    text = _VERSION_RE.sub(r"\1", _LOOKUP_RE.sub(r"\1", text))
+    if SENDER_RE.search(text) or _PATH_SENDER_RE.search(text):
+        return True
+    for var in set(_SENDER_VAR_RE.findall(raw_unquoted)):
+        if re.search(r"(?:^|[;&|(\n]|\b(?:then|do|else)\b)\s*(?:[A-Za-z_]\w*=\S*\s+)*"
+                     r"(?:(?:timeout|nice|env|nohup|stdbuf)(?:\s+-\S+)*(?:\s+\d+\S*)?\s+)*"
+                     r"\"?\$\{?" + var + r"\}?\"?(?=[\s;&|)]|$)", raw_unquoted, re.M):
+            return True
+    return False
 
 
 def urls_in(cmd: str) -> List[str]:

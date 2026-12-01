@@ -214,6 +214,157 @@ class LaneState(unittest.TestCase):
         self.assertIn(f"'{browser_state.LOCK_NAME}'", src)
 
 
+class EveryProfileIsALane(unittest.TestCase):
+    """A lock outside `browser-profile` was invisible, so the doctor called it free.
+
+    Measured 2026-11-26: three firefox MCP servers were up, one of them 929 minutes old
+    holding `browser-profile-firefox-buyer1`, whose lock was the only live lock on the
+    box. `live_lanes()` globbed the bare constant, found nothing, and `cbh browser
+    doctor` printed "live lanes none - the profile is free" — after which a cleanup lane
+    that needed that exact profile failed to bind it and handed back.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "Targets" / "standoff365" / "acme"
+        self.project.mkdir(parents=True)
+        (self.project / "scope.md").write_text("# scope\n")
+        self.addCleanup(self.tmp.cleanup)
+
+    def lock(self, profile: Path, pid, started="2026-11-11T07:00:00.000Z"):
+        profile.mkdir(parents=True, exist_ok=True)
+        (profile / browser_state.LOCK_NAME).write_text(json.dumps(
+            {"pid": pid, "label": "cleanup lane", "started_at": started}))
+        return profile
+
+    def test_a_per_account_engine_profile_is_a_lane(self):
+        self.lock(self.project / "browser-profile-firefox-buyer1", os.getpid())
+        lanes = browser_state.live_lanes(self.root)
+        self.assertEqual(len(lanes), 1, "a non-chromium profile must be globbed too")
+        self.assertEqual(lanes[0]["engagement"], "acme")
+        self.assertEqual(lanes[0]["account"], "buyer1")
+
+    def test_an_accounts_dir_profile_resolves_the_engagement_not_the_account(self):
+        self.lock(self.project / "accounts" / "seller1" / "browser-profile-firefox",
+                  os.getpid())
+        lanes = browser_state.live_lanes(self.root)
+        self.assertEqual(len(lanes), 1)
+        # lock.parent.parent would have named the ACCOUNT here.
+        self.assertEqual(lanes[0]["engagement"], "acme")
+        self.assertEqual(lanes[0]["account"], "seller1")
+
+    def test_holder_of_reads_one_profile_and_ignores_a_dead_pid(self):
+        prof = self.lock(self.project / "browser-profile-firefox", os.getpid())
+        self.assertEqual(browser_state.holder_of(prof)["pid"], os.getpid())
+        self.lock(prof, 2 ** 22 - 1)
+        self.assertIsNone(browser_state.holder_of(prof))
+
+    def test_binding_is_a_whole_token_not_a_substring(self):
+        prof = self.project / "browser-profile-services"
+        prof.mkdir()
+        other = self.project / "browser-profile-services-2"
+        other.mkdir()
+        binds = browser_state._binds_profile
+        self.assertTrue(binds(["node", "cli.js", "--user-data-dir", str(prof)], str(prof)))
+        # absolute on one side, relative on the other: the launcher spells it absolute
+        self.assertTrue(binds(["node", "cli.js", f"--user-data-dir={prof}"], str(prof)))
+        self.assertFalse(binds(["node", "cli.js", "--user-data-dir", str(other)], str(prof)),
+                          "a longer sibling directory must not match")
+        self.assertFalse(binds(["node", "cli.js", "--output-dir", str(prof)], str(prof)),
+                          "naming the path in an unrelated flag is not binding it")
+
+
+class ForceReleaseIsGuarded(unittest.TestCase):
+    """`cbh accounts login` had no way past a stale holder, and no flag to ask for one."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.profile = self.root / "browser-profile-firefox-buyer1"
+        self.profile.mkdir(parents=True)
+        self.addCleanup(self.tmp.cleanup)
+
+    def lock(self, pid, started="2026-11-11T07:00:00.000Z"):
+        (self.profile / browser_state.LOCK_NAME).write_text(json.dumps(
+            {"pid": pid, "label": "unlabelled lane", "started_at": started}))
+
+    def _accept_any_lane(self):
+        original = browser_state._is_lane_process
+        browser_state._is_lane_process = lambda pid: True
+        self.addCleanup(setattr, browser_state, "_is_lane_process", original)
+
+    def test_without_force_it_only_reports(self):
+        self.lock(os.getpid())
+        res = browser_state.release_profile(self.profile)
+        self.assertFalse(res["freed"])
+        self.assertEqual(res["signalled"], [])
+        self.assertIn(str(os.getpid()), res["reason"])
+        self.assertTrue((self.profile / browser_state.LOCK_NAME).exists())
+
+    def test_force_refuses_a_pid_that_is_not_a_browser_lane(self):
+        self.lock(os.getpid())          # this test process is not a lane
+        res = browser_state.release_profile(self.profile, force=True)
+        self.assertFalse(res["freed"])
+        self.assertEqual(res["signalled"], [])
+        self.assertIn("REFUSED", res["reason"])
+        self.assertTrue(browser_state.pid_alive(os.getpid()))
+
+    def test_force_refuses_a_lock_younger_than_the_floor(self):
+        from datetime import datetime, timezone
+        self._accept_any_lane()
+        self.lock(os.getpid(), datetime.now(timezone.utc).isoformat())
+        res = browser_state.release_profile(self.profile, force=True)
+        self.assertFalse(res["freed"])
+        self.assertEqual(res["signalled"], [])
+        self.assertIn("floor", res["reason"])
+
+    def test_force_signals_a_stale_holder_and_clears_the_lock(self):
+        self._accept_any_lane()
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+        self.addCleanup(child.kill)
+        self.lock(child.pid)            # started_at is 2026-11-11: well past the floor
+        res = browser_state.release_profile(self.profile, force=True)
+        self.assertTrue(res["freed"], res["reason"])
+        self.assertEqual(res["signalled"], [child.pid])
+        self.assertFalse((self.profile / browser_state.LOCK_NAME).exists())
+        self.assertIsNone(browser_state.holder_of(self.profile))
+
+    def test_a_dead_lock_is_cleared_without_force(self):
+        self.lock(2 ** 22 - 1)
+        res = browser_state.release_profile(self.profile)
+        self.assertTrue(res["freed"])
+        self.assertFalse((self.profile / browser_state.LOCK_NAME).exists())
+
+
+class DoctorCrossChecksLocksAgainstServers(unittest.TestCase):
+    """A free lock is not a free profile: the browser lives in the server, not the lock."""
+
+    def test_a_served_profile_with_no_lock_is_reported(self):
+        import browser_doctor  # type: ignore
+        servers = [{"pid": 101, "user_data_dir": "/p/browser-profile-firefox", "isolated": False},
+                   {"pid": 102, "user_data_dir": "", "isolated": True}]
+        holders = browser_doctor.profile_holders(servers, [])
+        self.assertEqual([h["state"] for h in holders], ["served-without-lock"])
+        self.assertEqual(holders[0]["server_pid"], 101)
+
+    def test_a_lock_without_a_matching_server_is_named_as_another_process(self):
+        import browser_doctor  # type: ignore
+        lane = {"pid": 7, "profile": "/p/browser-profile-firefox", "engagement": "acme",
+                "account": "buyer1", "label": "operator-login", "started_at": ""}
+        holders = browser_doctor.profile_holders([], [lane])
+        self.assertEqual(holders[0]["state"], "locked-by-other-process")
+        self.assertIsNone(holders[0]["server_pid"])
+
+    def test_a_lock_and_its_server_read_as_one_busy_profile(self):
+        import browser_doctor  # type: ignore
+        lane = {"pid": 7, "profile": "/p/browser-profile-firefox/", "engagement": "acme",
+                "account": "", "label": "x", "started_at": ""}
+        servers = [{"pid": 8, "user_data_dir": "/p/browser-profile-firefox", "isolated": False}]
+        holders = browser_doctor.profile_holders(servers, [lane])
+        self.assertEqual([h["state"] for h in holders], ["locked-and-served"])
+
+
 class Doctor(unittest.TestCase):
     def test_it_reads_the_state_and_sends_nothing(self):
         import browser_doctor
@@ -239,8 +390,9 @@ class Doctor(unittest.TestCase):
         state = browser_doctor.collect()
         self.assertIn("running_servers", state)
         for s in state["running_servers"]:
-            self.assertEqual(sorted(s), ["headless", "isolated", "output_dir", "pid",
-                                         "proxy", "started_at"])
+            self.assertEqual(sorted(s), ["browser", "headless", "isolated", "output_dir",
+                                         "pid", "proxy", "started_at", "storage_state",
+                                         "user_data_dir"])
 
     def test_a_proxied_server_on_a_direct_engagement_is_called_a_mismatch(self):
         import browser_doctor  # type: ignore
@@ -248,7 +400,9 @@ class Doctor(unittest.TestCase):
         state["direct_marker"] = True
         state["running_servers"] = [{"pid": 4242, "proxy": "http://127.0.0.1:8080",
                                      "isolated": True, "headless": True,
-                                     "output_dir": "", "started_at": ""}]
+                                     "output_dir": "", "started_at": "",
+                                     "user_data_dir": "", "storage_state": "",
+                                     "browser": "firefox"}]
         text = "\n".join(browser_doctor.render(state))
         self.assertIn("MISMATCH", text)
         self.assertIn("--proxy-server", text)

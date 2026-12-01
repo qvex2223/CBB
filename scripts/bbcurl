@@ -499,7 +499,22 @@ def main(argv: list[str]) -> int:
     if cookie_note:
         print(f"bbcurl: {cookie_note}", file=sys.stderr)
 
-    cmd = ["curl", *header_args, *cookie_args, *argv]
+    # 2c. Default timeouts. curl's own defaults are NO limit on the whole transfer
+    # and ~300 s on connect, so a tarpit holds a worker's crew slot indefinitely.
+    # Measured 2026-11-27 on 198.51.100.199 (standoff365/itintegrator): the port
+    # accepted the connection and then never answered, and one request hung 177 s
+    # before the lane killed it by hand. Three addresses in that estate did the same
+    # thing in one session, so a bounded request is the difference between "the host
+    # went silent" and a dead lane. Only applied when the caller set neither flag, so
+    # an explicit value on the command line always wins, and both are overridable by
+    # env for the rare slow endpoint (a long OOB poll, a deliberate SLEEP arm).
+    timeout_args: list[str] = []
+    if not _has_flag(argv, ("--connect-timeout",)):
+        timeout_args += ["--connect-timeout", os.environ.get("BBCURL_CONNECT_TIMEOUT", "10")]
+    if not _has_flag(argv, ("-m", "--max-time")):
+        timeout_args += ["--max-time", os.environ.get("BBCURL_MAX_TIME", "25")]
+
+    cmd = ["curl", *timeout_args, *header_args, *cookie_args, *argv]
 
     # Multi-URL batches: curl fires them back to back, so one pacing wait would
     # under-pace the programme by a factor of N. Computed here so --bb-dry-run
@@ -559,7 +574,7 @@ def main(argv: list[str]) -> int:
         # the programme-mandated cookie on every request that did not bring its own -w
         # — i.e. almost all of them.
         cmd = ["curl", "-w", "%output{" + stats_path + "}%{json}",
-               *header_args, *cookie_args, *argv]
+               *timeout_args, *header_args, *cookie_args, *argv]
 
     # Body capture. curl can only write the body to one place, so when the caller
     # has not claimed it we take it into a temp file and replay it to stdout after

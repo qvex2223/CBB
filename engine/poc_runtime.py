@@ -980,8 +980,21 @@ def main(argv: list[str] | None = None) -> int:
         print("Refusing to fire — request policy was not satisfied.")
         return 2
     for check in checks:
-        print(f"scope: {check['url']} resolves to {', '.join(check['in_range_ips'])} (in-scope netblock)")
-        _pin_host(check["url"], check["in_range_ips"][0])
+        # A programme whose scope.md declares `scope-mode: independent-assets` has the
+        # names and the netblocks as SEPARATE assets, so a host can be IN-SCOPE on its
+        # name rule while resolving nowhere near the declared ranges. Then there is no
+        # in-range address to pin to, and the old unconditional [0] raised
+        # `IndexError: list index out of range` before the first request went out — i.e.
+        # no PoC spec could be fired on such an engagement at all
+        # (standoff365/itintegrator, 2026-11-27).
+        in_range = check.get("in_range_ips") or []
+        if in_range:
+            print(f"scope: {check['url']} resolves to {', '.join(in_range)} (in-scope netblock)")
+            _pin_host(check["url"], in_range[0])
+        else:
+            reason = check.get("reason") or "matches an in-scope name rule"
+            print(f"scope: {check['url']} in scope on its name rule ({reason}) — "
+                  f"no in-range address to pin, DNS decides the host")
     # Arm the redirect-hop gate with the same broker. Without this, validate()
     # covers only the URLs written in the spec and a followed 302 leaves the
     # perimeter ungated (incident 2026-11-12: tech.webmail.example, undeclared).

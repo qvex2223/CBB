@@ -26,183 +26,64 @@ import re
 import sys
 from pathlib import Path
 
-TIERS = {"findings": 3, "primitives": 2, "leads": 1}
-CHAIN_RE = re.compile(r"^\**Chain:\**\s*(.*)$", re.I | re.M)
-CAP_RE = re.compile(r"`([a-z0-9][a-z0-9._-]*)`")
 
 
-# "needs `nothing`" is this workspace's own convention for an item that is already closed or
-# needs no further capability, and it was being counted as a capability nobody supplies: on
-# yolk-lk 2026-10-28 the literal `nothing` ranked third in the hub, "unblocking" three closed
-# leads. These spellings mean "no need", so they parse to an empty needs list.
-NO_NEED = {"nothing", "none", "nothing-more", "nothing-else", "nothing-we-do-not-have",
-           "nothing-further", "n-a", "na"}
+# The chain grammar, the NO_NEED table, `_parse` and `is_dead` now live in
+# `engine/capability.py`, which `engine/lead_queue.py` reads too: the graph and the queue
+# were counting the same `**Chain:**` lines two different ways, and on acmeshop the graph
+# said `zakupki-authenticated-session` unblocks 7 items while the queue said nothing waited
+# on an account. Imported under their old names so every caller and test keeps working.
+from capability import (  # noqa: E402
+    CAP_RE,
+    CHAIN_RE,
+    DEAD_WORDS,
+    NO_NEED,
+    PHRASE_DEAD_WORDS,
+    VERDICT_DEAD_WORDS,
+    _parse,
+    chain_line,
+    chain_parts,
+    closure as _closure,
+    demand as _demand,
+    is_dead,
+    item_rows,
+    reach as _reach,
+    TIERS,
+)
 
-
-def _parse(line: str):
-    needs, gives = [], []
-    for part in re.split(r"\s*[·|;]\s*", line):
-        low = part.strip().lower()
-        caps = CAP_RE.findall(part)
-        if low.startswith("needs"):
-            needs += [c for c in caps if c.lower() not in NO_NEED]
-        elif low.startswith("gives"):
-            gives += caps
-    return needs, gives
-
-
-# A refuted item keeps its `Chain:` line -- the record of a kill is kept, not deleted -- so
-# without this the graph goes on treating a dead primitive as a live supplier of capabilities
-# and ranks the chains built on it. Only a dedicated marker counts, never prose: a `Status:`
-# line whose value carries one of these words, a `Chain:` line that is literally DEAD, or a
-# heading that opens with SUPERSEDED.
-# Deliberately NOT in this list, both tried and rejected:
-#   "NOT A FINDING" -- the primitives/ template header itself reads "Still not a finding",
-#     so it would have killed every item written to the house style. That is live-but-
-#     unproven, which is the whole point of the tier.
-#   "MOOT" -- in a Status line it as often means "the blocker is moot" (the item got MORE
-#     alive) as "the item is moot". Ambiguous, so it is not a marker.
-# An item that really is dead says DEAD or REFUTED; both are cheap to write.
-#
-# REMEDIATION is a SEPARATE state from refutation, and leaving it out cost a real ranking
-# distortion (Acmeshop, 2026-11-05): a confirmed XSS on a trusted origin was submitted,
-# reproduced by the vendor and PATCHED, yet its `findings/` file still carried
-# `gives xss-on-trusted-origin`, so the graph listed that capability under `have:` and ranked
-# everything downstream of it -- including a 1,000,000 RUB account-takeover scenario -- as
-# already unblocked. The damage is the inverse of the refuted-lead case: the graph
-# UNDER-ranks hunting for a new instance of the capability you just lost. A fixed finding was
-# never wrong, so it must not be marked REFUTED; it simply no longer supplies anything.
-#
-# Only unambiguous PHRASES are markers here. Bare "FIXED" and "PATCHED" were tried and
-# rejected: `is_dead` substring-matches the Status value, so "the guard is broken, not fixed"
-# and "Status: primitive -- unpatched" would both kill a live item.
-REMEDIATED_WORDS = ("REMEDIATED", "FIXED BY VENDOR", "PATCHED BY VENDOR", "FIX CONFIRMED")
-# A bare word like REFUTED/DEAD/KILLED is ordinary narrative vocabulary in these write-ups --
-# "hypothesis REFUTED" about ONE arm, "not a dead host", "capability proven, impact REFUTED" --
-# so matching it anywhere in the Status value kills live items. Measured 2026-11-13 on
-# redprog/brandb: 47 items flagged dead, >=6 of them false, including a primitive whose status
-# said "stands PROVEN and keeps supplying" three slugs and a STALLED lead that said "not a
-# dead host". The same hazard was already recognised for FIXED/PATCHED just above and solved
-# by requiring a PHRASE; it was never applied to these. So: bare verdict words match only as
-# the LEADING token of the Status value, phrases match anywhere (a phrase cannot be negated,
-# which is the property the comment above relies on).
-VERDICT_DEAD_WORDS = ("DEAD", "REFUTED", "KILLED", "SUPERSEDED", "WITHDRAWN")
-PHRASE_DEAD_WORDS = ("CLOSED NEGATIVE", *REMEDIATED_WORDS)
-DEAD_WORDS = (*VERDICT_DEAD_WORDS, *PHRASE_DEAD_WORDS)
-# Where the verdict token ends: a date, a dash, a bullet, a colon or a comma starts the prose.
-_VERDICT_HEAD_RE = re.compile(r"^[^(\[\u2014\u2013:;,.\u00b7|]+")
-STATUS_RE = re.compile(r"^\**Status:?\**:?\s*(.+)$", re.I | re.M)
-DEAD_HEADING_RE = re.compile(r"^#+\s*\**(?:SUPERSEDED|DEAD|REFUTED|KILLED)\b", re.I | re.M)
-
-
-def is_dead(text: str, chain_line: str = "") -> bool:
-    """True when the item itself says it is refuted, superseded or dead."""
-    if DEAD_HEADING_RE.search(text):
-        return True
-    if chain_line.strip().upper().lstrip("*").startswith("DEAD"):
-        return True
-    for m in STATUS_RE.finditer(text):
-        value = m.group(1).upper()
-        if any(w in value for w in PHRASE_DEAD_WORDS):
-            return True
-        head = _VERDICT_HEAD_RE.match(value.strip().lstrip("*").strip())
-        head = head.group(0).strip() if head else ""
-        if any(head.startswith(w) for w in VERDICT_DEAD_WORDS):
-            return True
-    return False
-
-
-def _tier_files(d: Path):
-    """Markdown in the tier, plus one-folder-per-item READMEs.
-
-    `findings/<slug>/README.md` is the layout this workspace actually uses; a bare
-    `*.md` glob does not see it, so a folder-form item was silently absent from the
-    graph -- it contributed no capability and nothing said so.
-    """
-    yield from sorted(d.glob("*.md"))
-    for sub in sorted(p for p in d.iterdir() if p.is_dir()):
-        # README.md OR finding.md: the folder form is written both ways in this
-        # workspace, and stop_gate.py reads `finding.md`. Looking for README.md alone
-        # meant a CONFIRMED finding was invisible here -- its capability still showed as
-        # MISSING with "nothing on file supplies it", which is the opposite of the truth
-        # (www.acme.com XSS supplying `xss-on-trusted-origin`, 2026-11-03).
-        for name in ("README.md", "finding.md"):
-            f = sub / name
-            if f.is_file():
-                yield f
-                break
-
-
+# `_tier_files` lived here and globbed `*.md` plus `README.md`/`finding.md` itself — a second
+# definition of what an item is, beside `engine/funnel.py`, which AGENTS.md names as the only
+# one ("read by lead_queue and stop_gate both, so a count and a queue cannot disagree").
+# `capability.item_rows` reads funnel, so the graph and the queue now walk the same files.
 def load(eng: Path, include_dead: bool = False):
-    items = []
-    for tier in TIERS:
-        d = eng / tier
-        if not d.is_dir():
-            continue
-        for f in _tier_files(d):
-            text = f.read_text(encoding="utf-8", errors="replace")
-            # The LAST `Chain:` line wins, not the first. An item that gets re-measured
-            # appends an UPDATE block carrying a corrected Chain line and leaves the
-            # original in place as the observation trail -- that is the house style. With
-            # `search()` the stale first line won, so on yolk-lk the strongest capability
-            # on the engagement (the image optimizer's RFC1918 fetch) contributed NOTHING
-            # to the graph in either direction, silently, because its first line spelled
-            # the capabilities out as prose that CAP_RE cannot match. Found 2026-10-28.
-            ms = list(CHAIN_RE.finditer(text))
-            if not ms:
-                continue
-            m = ms[-1]
-            needs, gives = _parse(m.group(1))
-            rel = f.relative_to(eng).as_posix()
-            dead = is_dead(text, m.group(1))
-            if dead and not include_dead:
-                continue
-            items.append({"file": rel, "tier": tier, "needs": needs,
-                          "gives": gives, "dead": dead})
-    return items
+    """Annotated items of one engagement, with `closed` filled in by the queue's reader.
+
+    The closure flag is what keeps a dead-weight item out of the demand count: a CLOSED
+    lead is not going to be worked, so its `needs` must not rank a capability that would
+    unblock nothing. `lead_queue._is_closed` is the one place that knows what a closure
+    banner looks like in this workspace, in all five of its spellings, so it is borrowed
+    rather than re-implemented (the import is local: nothing else here needs the queue).
+    """
+    try:
+        from lead_queue import _is_closed  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - the graph still works without the flag
+        _is_closed = None
+    return item_rows(eng, closed_of=_is_closed, include_dead=include_dead)
 
 
 def analyse(items):
-    have = set()
-    changed = True
-    while changed:                      # a primitive whose needs are met can supply its gives
-        changed = False
-        for it in items:
-            if it["tier"] == "leads":
-                continue
-            if all(n in have for n in it["needs"]) and not set(it["gives"]) <= have:
-                have |= set(it["gives"])
-                changed = True
-    missing = {}
-    for it in items:
-        for n in it["needs"]:
-            if n not in have:
-                missing.setdefault(n, {"cap": n, "unblocks": [], "suppliers": []})
-                missing[n]["unblocks"].append(it["file"])
+    """have / missing / unblocks, all three from `engine/capability.py`."""
+    have = _closure(items)
+    blocked = _demand(items, have)
+    missing = {cap: {"cap": cap, "unblocks": [r["file"] for r in rows], "suppliers": []}
+               for cap, rows in blocked.items()}
     for it in items:
         for g in it["gives"]:
             if g in missing:
                 missing[g]["suppliers"].append(it["file"])
-
-    def reach(cap, seen=None):
-        """Items unblocked by `cap`, including the ones those items then unblock."""
-        seen = seen if seen is not None else set()
-        got = have | {cap}
-        progress = True
-        while progress:
-            progress = False
-            for it in items:
-                if it["file"] in seen:
-                    continue
-                if all(n in got for n in it["needs"]) and any(n == cap or n in got - have for n in it["needs"]):
-                    seen.add(it["file"])
-                    got |= set(it["gives"])
-                    progress = True
-        return seen
-
     tier_of = {it["file"]: TIERS[it["tier"]] for it in items}
     for m in missing.values():
-        r = reach(m["cap"])
+        r = _reach(items, have, m["cap"])
         m["reach"] = sorted(r)
         m["score"] = sum(tier_of[f] for f in r)
     ranked = sorted(missing.values(), key=lambda m: (-m["score"], m["cap"]))

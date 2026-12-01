@@ -49,6 +49,17 @@ FETCH_PARAM_RE = re.compile(
 FETCH_PARAM_DENY = re.compile(r"(?i)^(return_?url|redirect_?url|redirect_?uri|next_?url|back_?url|"
                               r"success_?url|cancel_?url|fail(ure)?_?url|continue_?url|login_?url|"
                               r"logout_?url|post_logout_redirect_uri|referr?er_?url|canonical_?url)$")
+# Our OWN markers. `cbh census` reads `audit.jsonl`, which is a log of what WE
+# fired, so a generic param name we ourselves invented (`?callback=cbhjp7731`)
+# seeds an `ssrf` row citing our own request as evidence of a fetcher. Measured
+# 2026-11-30: 58 audit rows for one such URL, and 23 of 40 false ledger rows on
+# one engagement came from this plus the control-artefact paths below. Matched
+# against the VALUE, never the name: the name is the target's, the value is ours.
+SELF_MARKER_RE = re.compile(r"(?i)cbh")
+# Secret-exposure paths that are our own test artefacts, not the target's leak:
+# a planted positive control, or a keypair a lane generated for a JWK/`kid` arm.
+SELF_ARTEFACT_RE = re.compile(r"(?i)(^|/)(injected_[^/]*|[^/]*control[^/]*)$")
+
 # A route alone counts only when its name says it fetches or renders. `webhook` is
 # deliberately absent: a webhook RECEIVER takes inbound calls; only a webhook *test*
 # or a url-shaped parameter makes the server fetch (field test 2026-11-02).
@@ -250,7 +261,9 @@ def fetchers(ops: Iterable[Dict], fired: Iterable[Tuple[str, str]]) -> List[Dict
             add(str(op.get("method", "GET")).upper(), url, hit, "manifest-route")
     for method, url in fired:
         sp = urlsplit(url)
-        hit = _fetch_params(k for k, _ in parse_qsl(sp.query, keep_blank_values=True))
+        # a param whose VALUE is one of our own markers is our request, not a fetcher
+        hit = _fetch_params(k for k, v in parse_qsl(sp.query, keep_blank_values=True)
+                            if not SELF_MARKER_RE.search(v))
         if hit:
             add(method, url, hit, "fired-query-param")
         if FETCH_PATH_RE.search(sp.path or ""):
@@ -370,6 +383,8 @@ def seed(report: Dict, memdir: Optional[Path] = None) -> Dict[str, int]:
         put(urlsplit(url).hostname or "", "ssrf", f["endpoint"].replace(urlsplit(url).scheme + "://" +
             (urlsplit(url).netloc), ""), "server-side-fetcher: " + ",".join(f["params"] or f["why"]))
     for s in report["secret_leads"]:
+        if SELF_ARTEFACT_RE.search(s["where"]):
+            continue  # our own planted control or generated keypair, not the target's leak
         put(default_host, "secret-exposure", f"{s['provider']}:{s['prefix']}@{s['where']}", s["kind"])
     return dict(added)
 

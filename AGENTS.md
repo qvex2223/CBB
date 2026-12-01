@@ -92,6 +92,7 @@ pacing to make a fan-out faster.
 | `engine/poc_runtime.py` (`/poc-run`) | Fires a PoC spec, captures redirect chain + `Set-Cookie`, judges in code, writes `.result.json`. Multi-step `steps` with captures. A followed redirect without `final_url_contains`/`no_redirect` → INCONCLUSIVE. |
 | `engine/evidence.py` (`cbh evidence`, `cbh triage`) | DEMONSTRATED / MISMATCH / NOT-PROVEN / NO-EVIDENCE / WIRE-UNPROVEN / CLASS-UNPROVEN / REFUTED from artifacts, not wording. |
 | `engine/class_proof.py` | The oracle a class needs: execution for XSS, a delay or DB output for SQLi, an OOB hit for SSRF/XXE, two identities for IDOR. |
+| `engine/capability.py` | ONE supply/demand count for `**Chain:**` lines, read by `chain_graph` and `lead_queue` both. The item's CURRENT chain line is the LAST one (a later line supersedes, never adds); a LEAD never supplies (its `gives` is a hypothesis, which is why the queue pays the LANE that would supply a missing capability instead); a dead or remediated item supplies nothing; a CLOSED item creates no demand; `reach()` is transitive. Before it the two disagreed in the same minute on the same corpus — graph `unblocks 7`, queue `0 wait on an account`. |
 | `engine/funnel.py` | What counts as an item in `leads/`/`primitives/`/`findings/`, and its name: flat `<slug>.md`, folder-form `<slug>/README.md` or `<slug>/<one>.md`, never the tier's own README. Read by `lead_queue` and `stop_gate` both, so a count and a queue cannot disagree. |
 | `engine/refute.py` (`/refute`) | Fires controls whose PASS kills the finding. Needs `"refute": {"attack","control"}` in the spec; the attack value must be load-bearing. |
 | `engine/memory.py` (`/remember`, `/pickup`, `/memory-gc`) | Hunt memory in `hunt-memory/` (`journal`/`patterns`/`audit.jsonl`, `responses/`). Log confirmed **and** rejected results. |
@@ -99,7 +100,8 @@ pacing to make a fan-out faster.
 | `engine/stop_gate.py` (Stop hook, Claude Code) | Continuous mode: a Medium+ finding is banked and the session continues on the next vector until the operator stops it. Never inflate severity to satisfy it. |
 | `engine/responses.py` | Response corpus + PII scrub (`iin`, `msisdn`, `phone*`, …) on every write path. `cbh diff <url> [--fields]`, `cbh spec <url>`. |
 | `scripts/mcp-gate.py` + `runtime/inline-gate.mjs` | Scope/pacing/audit for Caido and Playwright MCP calls — the hook version under Claude Code, the inline version everywhere else. Browser control URLs (`about:blank`, `data:`, `blob:`, `chrome://`, `file://`) send nothing and pass ungated; `view-source:` is gated on the URL it fetches; pausing Caido's intercept queue is refused while a proxied browser is live. |
-| `engine/browser_hints.py` (`cbh browser hint`, `scripts/mcp-hint.py`) | A browser/proxy failure arrives with the remedy attached. `cbh browser doctor` prints the live lane state: engagement, Caido route, profile holder, Chrome, display. |
+| `engine/browser_hints.py` (`cbh browser hint`, `scripts/mcp-hint.py`) | A browser/proxy failure arrives with the remedy attached. `cbh browser doctor` prints the live lane state: engagement, Caido route, profile holder (EVERY profile — per-engine and per-account, not only `browser-profile/`), which `--user-data-dir` each live MCP server holds, Chrome, display. A lock held by a dead-but-unreaped process is not a holder, and a profile a server holds with NO lock is still busy — both are named. `cbh accounts login <name> --force` takes a profile from a stale lane of this workspace (SIGTERM, ≥30 min old, `--force-after` moves the floor); nothing else is ever signalled. |
+| `scripts/control-guard.py` (every agent) | Refuses a bulk rewrite whose needle is never proven non-empty (`grep -rl -- "$T"` + a file writer; use `"${T:?}"` or `[ -n "$T" ] \|\| exit`) — the shape that rewrote 10 118 files on 2026-11-30 — and any copy of Caido's database. For workers it also guards controls and the engagement record. |
 | `scripts/sync_clients.py` | One `skills/` + `commands/` + `agents/roles/` source → every installed client's own location. `--check` is in the test suite. |
 
 Claude Code hooks (`skill-gate`, `crew-gate`, `hunt-nudge`, `hunt-stop-gate`, `session-brief`,
@@ -174,8 +176,11 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
 - **Funnel:** `Targets/<name>/leads/` (hypothesis) → `primitives/` (capability proven, impact not) →
   `findings/<slug>/` (impact demonstrated, `.result.json` behind it). Impact unproven = not a
   finding. `cbh triage <f> --demote` knocks a claim down a tier. **Lanes come from `cbh leads`**
-  (ranked by payout + staleness, a lead needing an account marked `REGISTER FIRST` rather than held
-  back); every lane ends with
+  (ranked by payout + staleness + WHAT THE LANE UNBLOCKS — a lead whose `gives` supplies a
+  capability other open items still need carries `UNBLOCKS n item(s)` and half their reward in its
+  score, because the lane IS the missing capability; a lead needing an account marked
+  `REGISTER FIRST` rather than held back, and the count of those is on the header line); every lane
+  ends with
   `cbh leads close <file> --as proven|refuted|exhausted|blocked|stalled --note "why"`. `blocked` =
   one of `cbh autonomy`'s four reasons, declared on the file with a `**Park:**` line (held back for
   the operator; a `blocked` banner with no declaration stays workable and says so); `stalled` = our own tooling did not
@@ -295,6 +300,11 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
 - **Caido** (`127.0.0.1:8080`, auto-started by `scripts/caido-up.sh`) for wire-level questions:
   redirect chains, cookies, replay. Land the final proof in a `poc_runtime` spec. Details
   `docs/caido.md`.
+  **Captured history is read with `cbh caido-db`** (`list --host`, `show <id> --body --decode`,
+  `grep <re> --host`): in place, `mode=ro`, zero requests — the route when the MCP is down and
+  the cheap one for a bundle Caido already holds. Never copy `database*.caido` (6.5 GB; a copy
+  filled `/tmp` on 2026-11-30 and `control-guard` now refuses it). The MCP wrapper restarts a
+  dead server itself and logs why in `hunt-memory/caido-mcp-exits.jsonl`.
 - **Accounts the operator hands over get one browser profile each.** "вот у меня два аккаунта" is
   the whole request: `hunt-arm` prints the procedure, and you open the windows — `cbh accounts
   login` in the background, one at a time; the operator types the credentials, never you. The name

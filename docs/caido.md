@@ -66,6 +66,27 @@ Because the history is shared, **every read filters by host**: `caido_list_reque
 listing shows another programme's traffic, and evidence is cited by Caido request id, never by
 "the last request".
 
+## When the MCP dies, and reading history without it (2026-11-30)
+
+`runtime/caido-mcp.mjs` supervises the server on the Claude Code path: if the process exits
+while the client is connected, the in-flight call gets an error saying "re-send", the exit
+(code, signal, uptime, in-flight methods) is appended to `hunt-memory/caido-mcp-exits.jsonl`,
+and the server is respawned with backoff and re-initialised with the client's own handshake.
+More than 5 exits in 10 minutes is treated as a crash loop and the wrapper gives up (visible as
+`Connection closed`, with the reason in that log). Before this, one silent death on 2026-11-30
+left the tools dead for 13 hours of a hunt.
+
+History Caido already captured never needs the MCP:
+
+    cbh caido-db info
+    cbh caido-db list --host doc.webmail.example --status 200 --limit 20
+    cbh caido-db show 52587 --response --body --decode --out recon/x/bundle.js
+    cbh caido-db grep 'FROM_GET_PARAM' --host workspace.social.example --decode
+
+It opens `database.caido` + `database_raw.caido` with `mode=ro` URIs and never copies them —
+`database_raw.caido` is ~6.5 GB, and three lanes copying it into `/tmp/claude-1000` exhausted
+the quota (EDQUOT) on 2026-11-30. `control-guard` refuses such copies.
+
 ## Finishing the login (operator)
 
 `caido-mcp-server serve` refuses to start without a token, and minting one is a device flow against

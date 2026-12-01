@@ -37,6 +37,7 @@ severity bar itself does not move — a banked Low is still a Low.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -370,10 +371,51 @@ def _refute_gap(item: Path) -> str:
         # One second of slack: a refutation run writes its record immediately after
         # reading the claim, and on some filesystems the two stamps land out of order.
         if rec.stat().st_mtime < item.stat().st_mtime - 1:
+            if _claim_only_grew(item, data):
+                return ""
             return "the claim was edited after it was refuted, so the record covers an older claim"
     except OSError:
         return ""
     return ""
+
+
+def _claim_only_grew(item: Path, data: Dict) -> bool:
+    """Is the claim's change since the refutation an APPEND rather than an edit?
+
+    An mtime comparison alone makes every refutation re-stale itself: `cbh refute`
+    writes `<stem>.refute.json`, and the lane then appends its verdict section to the
+    write-up, so the write-up is newer than the record that just covered it. Measured
+    2026-11-30 on `doc-readonly-member-publishes-owner-folder`: refuted SURVIVED with
+    six arms, then re-listed as "edited after it was refuted" in the same minute, which
+    is an endless re-refutation loop on every finding the funnel holds.
+
+    `refute.main` stamps the claim's byte length and sha256 as the arms saw it. If the
+    current claim still STARTS with exactly those bytes, nothing the arms were fired at
+    has changed and the only difference is text added after them — which is what writing
+    up a verdict looks like. A changed prefix is a real edit and stays stale.
+
+    Records written before that stamp existed carry no fingerprint, so they fall back to
+    the mtime verdict and keep the old, stricter behaviour.
+    """
+    want = str(data.get("claim_sha256") or "")
+    size = data.get("claim_bytes")
+    if not want or not isinstance(size, int) or size < 0:
+        return False
+    doc = item if (item.is_file() and item.suffix.lower() == ".md") else None
+    if doc is None:
+        name = str(data.get("claim_doc") or "")
+        folder = item if item.is_dir() else item.parent
+        cand = folder / name if name else None
+        if cand is None or not cand.is_file():
+            return False
+        doc = cand
+    try:
+        raw = doc.read_bytes()
+    except OSError:
+        return False
+    if len(raw) < size:
+        return False  # the claim SHRANK: that is an edit, not an append
+    return hashlib.sha256(raw[:size]).hexdigest() == want
 
 
 def unrefuted(project_dir: Path, limit: int = 12) -> List[Dict]:

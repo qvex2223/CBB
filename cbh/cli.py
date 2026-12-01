@@ -957,10 +957,24 @@ def _demote(finding_path: Path, verdict: str, reason: str) -> int:
     src_dir = finding_path.parent
     patterns = {finding_path.stem + ".*", stem + ".*"}
     moved = set()
+    old_prefix = finding_path.stem + "."
     for pat in patterns:
         for extra in sorted(src_dir.glob(pat)):
             if extra.is_file() and extra not in moved:
-                extra.replace(dest_dir / extra.name)
+                # The write-up is renamed onto the slug above, so its artifacts have to be
+                # renamed with it. Carrying `finding.poc.result.json` across unchanged left
+                # the demoted item's evidence under a stem nothing looks for: `engine/evidence.py`
+                # scopes its scan to `<slug>/`, `<slug>-*` and `<slug>.*`, so the artifacts went
+                # invisible and the gate answered NO-EVIDENCE "nothing was fired" for an item
+                # that had a PASSing 3-step PoC beside it (measured 2026-11-30, and a refuter
+                # lane had to rename them by hand before it could re-grade the claim).
+                name = extra.name
+                if stem != finding_path.stem and name.startswith(old_prefix):
+                    name = stem + "." + name[len(old_prefix):]
+                target = dest_dir / name
+                if target.exists():
+                    target = dest_dir / f"{stem}-{int(time.time())}.{name.split('.', 1)[-1]}"
+                extra.replace(target)
                 moved.add(extra)
     # Folder-per-finding also puts artifacts in subdirectories (`evidence/`, `cdp/`, `report/`).
     # Globbing files only left those behind in `findings/`, where nothing reads them. They are
@@ -1403,7 +1417,11 @@ def _collect_funnel(tier_dir: Path) -> list[dict]:
         fired = "## fired so far" in low and low.split("## fired so far", 1)[1].strip() not in (
             "", "<nothing yet | the requests that went out and what came back>", "nothing yet")
         out.append({
-            "file": p.name,
+            # Relative to the tier, so a folder-form item is named by its folder and not by
+            # the `README.md`/`finding.md` inside it (engine/funnel.py: "Name an item by
+            # funnel.item_name, not Path.stem, or a folder-form item is called README
+            # everywhere").
+            "file": p.relative_to(tier_dir).as_posix(),
             "title": title_m.group(1).strip() if title_m else p.stem,
             "last_date": max(dates) if dates else "",
             "fired": "yes" if fired else "never",
@@ -1412,10 +1430,25 @@ def _collect_funnel(tier_dir: Path) -> list[dict]:
 
 
 def _collect_findings(findings_dir: Path) -> list[dict]:
+    """Every finding of one engagement, folder-form included.
+
+    A flat `glob("*.md")` was the whole reader, and this workspace files a finding as
+    `findings/<slug>/finding.md` (or `README.md`) — AGENTS.md: "One folder per finding".
+    So both consumers printed a zero over a banked finding: on acmeshop 2026-11-26
+    `session-brief` said `0 finding(s)` and `cbh view` agreed, while
+    `stop_gate.qualifying_findings` read the same folder as `high`. `engine/funnel.py` is
+    the one definition of what an item is; use it instead of a second glob.
+    """
     out = []
     if not findings_dir.is_dir():
         return out
-    for p in sorted(findings_dir.glob("*.md")):
+    sys.path.insert(0, str(REPO_ROOT / "engine"))
+    try:
+        import funnel  # noqa: PLC0415
+        items = list(funnel.tier_items(findings_dir))
+    except Exception:  # noqa: BLE001 - never break a brief over a counter
+        items = sorted(findings_dir.glob("*.md"))
+    for p in items:
         text = _read_text(p)
         title_m = _TITLE_RE.search(text)
         sev_m = _SEVERITY_RE.search(text)
@@ -1424,8 +1457,11 @@ def _collect_findings(findings_dir: Path) -> list[dict]:
         dates = _DATE_RE.findall(text)
         sev = sev_m.group(1).lower() if sev_m else ""
         out.append({
-            "file": p.name,
-            "title": title_m.group(1).strip() if title_m else p.stem,
+            # Folder-form findings are the house layout, so the row is named by the path
+            # inside the tier; `p.name` would print "finding.md" for every one of them.
+            "file": p.relative_to(findings_dir).as_posix(),
+            "title": title_m.group(1).strip() if title_m else (
+                p.parent.name if p.name in ("finding.md", "README.md") else p.stem),
             "severity": SEVERITY_LABEL.get(sev, "Unknown"),
             "severity_rank": SEVERITY_ORDER.get(sev, 9),
             "status": status_m.group(1).strip() if status_m else "Draft",
@@ -1868,6 +1904,9 @@ ENGINE_MODULES = {
     # turns a claim into a `.result.json` was reachable only by naming the module path.
     "poc-run": "poc_runtime",
     "handback-verify": "handback_verify",
+    # Read Caido's sqlite in place (mode=ro) — the route when the Caido MCP is down, and
+    # never a copy: a copy of the 6.5 GB raw store filled /tmp on 2026-11-30.
+    "caido-db": "caido_db",
 }
 
 
@@ -2197,6 +2236,8 @@ def main() -> int:
                      "sessions: `list`, `login <name> --url`, `adopt`, `use`, `paths`, `export`"),
         ("cleanup", "what our lanes created on our own accounts and the read-back that it is gone: "
                     "`add`, `done --check`, `stuck --why`, `list`, `brief` (one cleanup lane)"),
+        ("caido-db", "read Caido's captured history in place, read-only, zero requests: "
+                     "`info`, `list --host`, `show <id> --body --decode`, `grep <re> --host`"),
         ("browser", "`browser doctor`: which engagement the browser resolved, Caido route, "
                     "profile holder, Chrome, display — the state behind a failed navigation; "
                     "`browser hint` reads an error on stdin and prints the next move"),

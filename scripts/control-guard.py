@@ -49,16 +49,102 @@ CONTROL_CLI = re.compile(r"(stop_gate\.py\s+--continuous|hunt_mode\.py\s+(on|off
 # 2026-11-13: a scout ran `rm -f hosts/*.md` to "rewrite" the host logs while three other
 # lanes were appending to them.
 RECORD_DIR = r"(?:hosts|leads|primitives|findings|blocked-tests|refutations)/"
+# `[^|;&\n]`, never `[^|;&]`: a newline ends a shell command exactly as `;` does. Until
+# 2026-11-30 the classes stopped only at `|;&`, so `sed -i 's/a/b/' primitives/one.md`
+# followed on the NEXT line by `cbh leads close … --note "… window.__cbhr* …"` read as
+# `sed -i … primitives/ … *` — a one-file typo fix denied as a glob wipe, while the
+# denial text itself told the lane to do what it was doing. The sed rule also wants the
+# glob INSIDE the record-path operand (`leads/*.md`), not anywhere after it: a `*` in the
+# sed script before the path, or in a later argument, is not a glob over the record.
 DESTROY_RECORDS = re.compile(
-    rf"(\b(rm|unlink)\b[^|;&]*{RECORD_DIR}[^|;&]*\*"          # rm hosts/*.md
-    rf"|\b(rm|unlink)\b[^|;&]*-[a-zA-Z]*[rR][a-zA-Z]*\s[^|;&]*{RECORD_DIR}"  # rm -r leads/
-    rf"|\bfind\b[^|;&]*{RECORD_DIR}[^|;&]*-delete"              # find leads/ -delete
-    rf"|\b(rm|unlink|truncate)\b[^|;&]*\bnotes\.md"           # rm notes.md
-    rf"|\btruncate\b[^|;&]*{RECORD_DIR}"
-    rf"|\bsed\s+-i\b[^|;&]*{RECORD_DIR}[^|;&]*\*"             # sed -i … leads/*.md
+    rf"(\b(rm|unlink)\b[^|;&\n]*{RECORD_DIR}[^|;&\n]*\*"          # rm hosts/*.md
+    rf"|\b(rm|unlink)\b[^|;&\n]*-[a-zA-Z]*[rR][a-zA-Z]*\s[^|;&\n]*{RECORD_DIR}"  # rm -r leads/
+    rf"|\bfind\b[^|;&\n]*{RECORD_DIR}[^|;&\n]*-delete"              # find leads/ -delete
+    rf"|\b(rm|unlink|truncate)\b[^|;&\n]*\bnotes\.md"           # rm notes.md
+    rf"|\btruncate\b[^|;&\n]*{RECORD_DIR}"
+    rf"|\bsed\s+-i\b[^|;&\n]*{RECORD_DIR}[^\s|;&]*\*"           # sed -i … leads/*.md
     rf"|(?<!>)>\s*['\"]?(?:\S*/)?notes\.md"                   # > notes.md  (>> is fine)
     rf"|\btee\b(?!\s+-a)\s+['\"]?(?:\S*/)?notes\.md)"
 )
+
+# --- Bulk-rewrite hazards. These bind EVERY agent, orchestrator included. -------------
+#
+# Incident 2026-11-30 (webmail1, session a88836f2): a lane redacting one token ran
+#   T=$(grep -oP '(?<=…)[0-9a-f]{48}' f | head -1); HITS=$(grep -rl -- "$T" hunt-memory/ Targets/…)
+#   for f in $HITS; do python3 -c "…d.replace(t.encode(), MARKER)…open(p,'wb')…" "$f" "$T"; done
+# The lookbehind matched nothing, so T was ''. `grep -rl -- ""` lists EVERY file, and
+# `bytes.replace(b'', x)` inserts x between every byte: 10 118 files rewritten, every
+# engagement's hunt-memory included, audit.jsonl 353 KB -> 18 MB. Nothing errored.
+# Rule: a tree-wide file listing (`grep -rl`, `rg -l`) whose pattern is an EMPTY literal,
+# or a shell variable the command never proves non-empty, may not share a command with a
+# file writer. `"${T:?}"` (bash aborts on empty) or `[ -n "$T" ] || exit` clears it.
+_TREE_LIST = re.compile(
+    r"\b(?P<tool>grep|egrep|rg|ugrep)\b(?P<flags>(?:\s+-[-\w=]+)*)\s+(?:--\s+)?"
+    r"(?P<pat>\"\$\{?\w+\}?\"|\$\{?\w+\}?|\"\"|'')(?=\s|$|\))")
+_FILE_WRITER = re.compile(
+    r"(\bsed\s+(?:-\w+\s+)*-i|\bperl\s+-\w*i|\.write\(|\bwrite_(?:text|bytes)\("
+    r"|\bopen\([^)]*['\"](?:w|wb|a|ab|r\+|rb\+|w\+|wb\+)['\"]|\btruncate\b|\bshred\b"
+    r"|\bxargs\b[^|;&\n]*\b(?:sed|perl|rm|truncate)\b)")
+# Caido's raw store is one 6.5 GB sqlite file; a copy of it filled /tmp/claude-1000 on
+# 2026-11-30 (EDQUOT: every later command in every lane lost its output). It never needs
+# copying — `cbh caido-db` reads it in place with `mode=ro`.
+_CAIDO_DB_COPY = re.compile(
+    r"(\b(cp|rsync|mv|install|dd|tar|zip|gzip|pv)\b[^|;&\n]*database(?:_raw)?\.caido"
+    r"|\bshutil\.(?:copy\w*|move)\([^)]*database(?:_raw)?\.caido"
+    r"|\.backup\b[^|;&\n]*database(?:_raw)?\.caido|VACUUM\s+INTO)", re.I)
+
+
+def _flags_list_files(tool: str, flags: str) -> bool:
+    f = flags.split()
+    longs = {x for x in f if x.startswith("--")}
+    shorts = "".join(x[1:] for x in f if x.startswith("-") and not x.startswith("--"))
+    lists = "l" in shorts or "--files-with-matches" in longs
+    recursive = (tool in ("rg", "ugrep") or "r" in shorts or "R" in shorts
+                 or bool(longs & {"--recursive", "--dereference-recursive"}))
+    return lists and recursive
+
+
+def _var_proven_nonempty(var: str, cmd: str) -> bool:
+    v = re.escape(var)
+    return bool(re.search(rf"\$\{{{v}:\?", cmd)
+                or re.search(rf"(?:\[\[?|\btest)\s+-n\s+\"?\$\{{?{v}\b", cmd)
+                or re.search(rf"(?:\[\[?|\btest)\s+-z\s+\"?\$\{{?{v}\b[^\n]*?(?:\|\||&&)\s*(?:exit|return|\{{)", cmd))
+
+
+def bulk_rewrite_hazard(cmd: str, scan: str) -> str:
+    """Why this command could rewrite a whole tree, or '' when it cannot.
+
+    `scan` has heredoc bodies stripped (a write-up quoting a grep is prose); the writer
+    is looked for in the raw `cmd`, because the incident's writer was inline Python and
+    a heredoc'd `python3 - <<PY … open(p,'wb')` writes just the same.
+    """
+    if _CAIDO_DB_COPY.search(scan):
+        return ("CONTROL-GUARD: do not copy Caido's database — database_raw.caido is ~6.5 GB "
+                "and a copy filled /tmp/claude-1000 on 2026-11-30 (EDQUOT: every lane's output "
+                "was lost after it). Read it in place, read-only: `cbh caido-db list --host <h>`, "
+                "`cbh caido-db show <id> --body`, `cbh caido-db grep <regex> --host <h>`.")
+    if not _FILE_WRITER.search(cmd):
+        return ""
+    for m in _TREE_LIST.finditer(scan):
+        if not _flags_list_files(m.group("tool"), m.group("flags") or ""):
+            continue
+        pat = m.group("pat")
+        if pat in ('""', "''"):
+            why = "its pattern is an EMPTY string, which matches every file"
+        else:
+            var = re.sub(r"[\"${}]", "", pat)
+            if _var_proven_nonempty(var, cmd):
+                continue
+            why = (f"its pattern `{pat}` is never proven non-empty, and an empty one lists "
+                   f"every file")
+        return ("CONTROL-GUARD: bulk rewrite with an unguarded needle — this command lists files "
+                f"with `{m.group(0).strip()}` and writes files, and {why}. On 2026-11-30 exactly "
+                "this shape (`grep -rl -- \"$T\"` + `bytes.replace`) with T='' rewrote 10 118 files "
+                "across every engagement. Guard the needle — `\"${T:?}\"`, or "
+                "`[ -n \"$T\" ] || exit 1` plus a length/shape check — count the matches you expect, "
+                "and scope the roots to the ONE engagement (never all of hunt-memory/). Then "
+                "re-send.")
+    return ""
 CP = CONTROL_PATH.pattern
 # A write is only blocked when the control file is the DESTINATION. Reading one
 # (`cat scope.md`, `grep x scope.md 2>/dev/null`, `cp scope.md /tmp/`) stays allowed:
@@ -134,10 +220,19 @@ def main() -> int:
         return 0
     is_worker = ((os.environ.get("CBH_AGENT_ROLE") or "").strip().lower() == "worker"
                  or bool(ev.get("agent_id")))
-    if not other_client and not is_worker:
-        return 0
     tool = ev.get("tool_name") or ""
     ti = ev.get("tool_input") or {}
+    if tool in ("Bash", "run_terminal_command"):
+        raw = ti.get("command") or ""
+        try:
+            from skill_signals import strip_heredocs  # type: ignore
+            hz = bulk_rewrite_hazard(raw, strip_heredocs(raw))
+        except Exception:  # noqa: BLE001
+            hz = bulk_rewrite_hazard(raw, raw)
+        if hz:
+            return _deny(hz)
+    if not other_client and not is_worker:
+        return 0
     msg = ("CONTROL-GUARD: agents may not change engagement controls "
            "(profile.json, scope.md, settings, stop-gate / hunt-mode state, the gates themselves). "
            "If a control is wrong, say so in your result and the orchestrator decides.")

@@ -213,9 +213,29 @@ def _identity_path(eng: Engagement) -> Path:
     return eng.project_dir / IDENTITY_FILE
 
 
+# Keys in identity.json that belong to engine/accounts.py, not to this module.
+# `cbh accounts login` stores the operator's handed-over accounts there, so a
+# full overwrite from here destroys them: on 2026-11-26 a `cbh identity new`
+# run on social1 wiped vk0/vk1/vk0b and `browser_account`, and the lane
+# only recovered them because it still held a copy it had read seconds earlier.
+ACCOUNTS_OWNED_KEYS = ("accounts", "browser_account")
+
+
 def save_identity(eng: Engagement, identity: dict) -> Path:
+    """Write identity.json, preserving the keys engine/accounts.py owns.
+
+    `identity` is this module's own record. Any ACCOUNTS_OWNED_KEYS already on
+    disk are carried over unless the caller explicitly supplies them, so
+    minting a new identity can never delete the engagement's logged-in
+    accounts.
+    """
     path = _identity_path(eng)
-    path.write_text(json.dumps(identity, indent=2, ensure_ascii=False) + "\n",
+    merged = dict(identity)
+    existing = load_identity(eng) or {}
+    for key in ACCOUNTS_OWNED_KEYS:
+        if key not in merged and key in existing:
+            merged[key] = existing[key]
+    path.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8")
     path.chmod(0o600)
     return path

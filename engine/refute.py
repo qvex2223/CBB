@@ -49,13 +49,14 @@ the audit log and the response corpus all apply exactly as they do to the exploi
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 ENGINE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ENGINE))
@@ -69,6 +70,23 @@ AUTH_HEADERS = {"cookie", "authorization", "x-api-key", "x-auth-token", "x-sessi
 # Step names that are setup or read-back rather than the attack itself.
 SETUP_NAMES = ("login", "auth", "signin", "sign-in", "session", "setup", "own", "control")
 VERIFY_NAMES = ("verify", "readback", "read-back", "confirm", "check")
+
+
+def _names_step(name: str, hints: Tuple[str, ...]) -> bool:
+    """Does a step NAME carry one of these hints as a whole token?
+
+    Substring matching here silently drops the load-bearing arm. Measured
+    2026-11-30 on a doc.webmail.example finding: `own` matched `member-read-only-
+    publishes-the-OWNer-folder`, so every owner-side step was classed as setup,
+    the attack step was never selected, and `exploit-removed` was scored against
+    a step that could not fail. `auth` does the same to `unauthenticated-read`
+    and `control` to `control-value`. Token boundaries, not substrings.
+    """
+    low = name.lower()
+    return any(
+        re.search(r"(?<![a-z0-9])" + re.escape(h) + r"(?![a-z0-9])", low)
+        for h in hints
+    )
 
 KILLED, MISFRAMED, SURVIVED, INCOMPLETE = "KILLED", "MIS-FRAMED", "SURVIVED", "INCOMPLETE"
 
@@ -140,7 +158,7 @@ def _exploit_step_index(steps: List[Dict]) -> Optional[int]:
     candidates = []
     for i, st in enumerate(steps):
         name = str(st.get("name", "")).lower()
-        if any(h in name for h in SETUP_NAMES) or any(h in name for h in VERIFY_NAMES):
+        if _names_step(name, SETUP_NAMES) or _names_step(name, VERIFY_NAMES):
             continue
         candidates.append(i)
     if candidates:
@@ -243,12 +261,26 @@ def answer_never_moved(spec: Dict, project: Optional[Path]) -> Optional[Dict]:
                                    if st.get("url")), "")
     if not url:
         return None
+    # Match on HOST + path, never the bare path. `responses.rows()` filters by
+    # substring over the whole URL, so a bare path matched every host in the
+    # engagement: on 2026-11-27 a refute of a `files.itintegrator.example` spec reported its
+    # `answer-never-moved` CONSTANT against a `camp.example` URL, because both
+    # hosts in that engagement serve the same path string. A constant read off
+    # another host's corpus is evidence about a different application.
+    host = urllib.parse.urlsplit(url).netloc
     path = re.sub(r"^https?://[^/]+", "", url).split("?")[0]
+    if not host:
+        return None
     try:
-        return responses.constant_field_alert(url_substr=path,
-                                              engagement=project.name if project else "")
+        res = responses.constant_field_alert(url_substr=f"{host}{path}",
+                                             engagement=project.name if project else "")
     except Exception:  # noqa: BLE001
         return None
+    if res is not None:
+        # Name the host the constant came from, so a verdict can be read back later
+        # without re-deriving which application was measured.
+        res.setdefault("host", host)
+    return res
 
 
 # --------------------------------------------------------------------------- firing
@@ -337,8 +369,18 @@ def _claim_doc(target: Path) -> Optional[Path]:
     write-up from another finding would make the coverage verdict unattributable.
     """
     target = Path(target)
+    # The FLAT form of an item IS its write-up: `primitives/<slug>.md`. Looking only
+    # inside the holding folder made `len(here) == 1` false for every flat item (that
+    # folder holds every other item too), so coverage came back `not checked` and
+    # `judge` could never downgrade a partial SURVIVED to INCOMPLETE — the precise
+    # failure this function exists to stop, silently off for the whole flat tier.
+    # Measured 2026-11-30: `miniapps-internal-api-name-inventory.md` sat right beside
+    # its own `.poc.json` and printed "no finding write-up beside the spec".
+    if target.is_file() and target.suffix.lower() == ".md":
+        return target
     folder = target if target.is_dir() else target.parent
-    for name in ("finding.md", "report.md"):
+    # Folder-per-item names, in `engine/funnel.py`'s order of precedence.
+    for name in ("finding.md", "report.md", "README.md", folder.name + ".md"):
         cand = folder / name
         if cand.is_file():
             return cand
@@ -679,12 +721,41 @@ def main(argv: Optional[List[str]] = None) -> int:
         stem = spec_name[:-len(".json")]
     else:
         stem = spec_path.stem
-    outdir = (project / "refutations" / stem) if project else spec_path.parent / f"refute-{stem}"
+    # ... and that 2026-11-06 fix is NOT enough on its own, because the funnel's
+    # folder-per-item form names every item's spec `finding.poc.json`
+    # (`findings/<slug>/finding.poc.json`), so EVERY folder-form finding resolves to
+    # stem `finding` and they all shared one `refutations/finding/`. Measured
+    # 2026-11-30: a doc.webmail.example claim whose own controls fired 0 requests was printed
+    # `PASSED -> KILLED` off a cloud.webmail.example weblink artifact another finding had left
+    # there 2 hours earlier. The artifact directory is therefore keyed on the ITEM, not
+    # on the spec basename. `dest` keeps the `<stem>.refute.json` name, because the
+    # freshness checks in `autohunt` and `stop_gate` look for it beside the claim.
+    tiers = {"findings", "primitives", "leads", "blocked-tests", "refutations"}
+    holder = spec_path.parent.name
+    art_key = stem if (not holder or holder in tiers or holder == stem) else f"{holder}__{stem}"
+    outdir = (project / "refutations" / art_key) if project else spec_path.parent / f"refute-{art_key}"
     results = [fire(c, outdir, scope_md) for c in runnable]
     coverage = claim_coverage(target, spec, controls)
     out = judge(results, skipped, answer_never_moved(spec, project), coverage)
     out["target"] = str(target)
     out["spec_file"] = str(spec_path)
+
+    # Stamp WHAT THE CLAIM SAID when the arms fired, so a later gate can tell an
+    # append from an edit. Without this, `stop_gate._refute_gap` compares mtimes and
+    # every refutation re-stales itself: the worker writes this record, then appends
+    # its own verdict section to the write-up, which makes the write-up newer than the
+    # record that just covered it. Measured 2026-11-30: a finding refuted SURVIVED
+    # with six arms was re-listed as "the claim was edited after it was refuted" the
+    # same minute, i.e. an endless re-refutation loop on every finding.
+    doc = _claim_doc(target)
+    if doc is not None:
+        try:
+            raw = doc.read_bytes()
+            out["claim_doc"] = doc.name
+            out["claim_bytes"] = len(raw)
+            out["claim_sha256"] = hashlib.sha256(raw).hexdigest()
+        except OSError:
+            pass
 
     dest = Path(a.out) if a.out else target.with_name(stem + ".refute.json")
     dest.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -325,8 +325,41 @@ def remembered_login(eng: Path) -> tuple[str, str]:
             cookie or str(prof.get("login_cookie") or ""))
 
 
+def free_profile(profile: Path, force: bool = False, force_after: float | None = None) -> int:
+    """Make sure `profile` can be bound, and say who is in the way when it cannot.
+
+    Measured 2026-11-26: `cbh accounts login buyer1` hit
+    "the browser profile ... is held by pid 689497 (unlabelled lane) since
+    2026-11-25T14:23:24.831Z. Waited 25 s and did not get it." and exited WITHOUT opening a
+    window, so there was nothing for the operator to type into and the command had no flag
+    that could clear the holder. A 929-minute-old MCP server is not a lane in use.
+
+    Returns 0 when the profile is bindable, 3 when a live holder is in the way.
+    """
+    import browser_state  # type: ignore
+    kw = {} if force_after is None else {"min_age_minutes": force_after}
+    res = browser_state.release_profile(profile, force=force, **kw)
+    if res["freed"]:
+        if res["signalled"]:
+            print(f"PROFILE       released {profile} — SIGTERM to {res['signalled']}; "
+                  "an MCP server returns on the next /mcp reconnect")
+        return 0
+    print(f"PROFILE       {profile}", file=sys.stderr)
+    print(f"              {res['reason']}", file=sys.stderr)
+    if not force:
+        print("              `cbh accounts login <name> --force` signals a holder that is a "
+              "browser lane of", file=sys.stderr)
+        print("              this workspace and at least "
+              f"{int(browser_state.FORCE_MIN_AGE_MINUTES)} min old. Nothing else is ever "
+              "signalled;", file=sys.stderr)
+        print("              `--force-after <min>` moves that floor. `cbh browser doctor` "
+              "names the holder.", file=sys.stderr)
+    return 3
+
+
 def login(eng: Path, name: str, url: str = "", cookie: str = "", role: str = "",
-          user: str = "", note: str = "", port: int = 9222, wait_min: int = 15) -> int:
+          user: str = "", note: str = "", port: int = 9222, wait_min: int = 15,
+          force: bool = False, force_after: float | None = None) -> int:
     import browser_doctor  # type: ignore
     name = check_name(name or next_name(eng, role))
     row = registry(eng).get(name) or {}
@@ -343,6 +376,11 @@ def login(eng: Path, name: str, url: str = "", cookie: str = "", role: str = "",
     cookie = cookie or row.get("login_cookie") or known_cookie or "refresh_token"
     upsert(eng, name, role=role or row.get("role") or "user", user=user, note=note,
            engine=engine, login_url=url, login_cookie=cookie)
+    # The window is worthless if the profile cannot be bound, and the holder has to be
+    # named BEFORE the 25 s wait inside the launcher, not after it.
+    rc = free_profile(p["profile"], force=force, force_after=force_after)
+    if rc:
+        return rc
     rc = browser_doctor.login(str(eng), url, cookie, port, wait_min,
                               profile=p["profile"], state=p["state"])
     if rc == 0 and p["state"].is_file():
@@ -396,6 +434,11 @@ def main(argv: list[str] | None = None) -> int:
     p_login.add_argument("--note", default="")
     p_login.add_argument("--port", type=int, default=9222)
     p_login.add_argument("--wait", type=int, default=15)
+    p_login.add_argument("--force", action="store_true",
+                         help="take the profile from a stale browser lane of this workspace "
+                              "(SIGTERM, then the lock is cleared)")
+    p_login.add_argument("--force-after", type=float, default=None, metavar="MIN",
+                         help="with --force: minimum lock age to signal (default 30)")
     p_adopt = sub.add_parser("adopt")
     p_adopt.add_argument("name")
     p_adopt.add_argument("--state", required=True)
@@ -424,7 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd in (None, "list"):
             return _print_list(eng)
         if a.cmd == "login":
-            return login(eng, a.name, a.url, a.cookie, a.role, a.user, a.note, a.port, a.wait)
+            return login(eng, a.name, a.url, a.cookie, a.role, a.user, a.note, a.port,
+                         a.wait, force=a.force, force_after=a.force_after)
         if a.cmd == "adopt":
             def rel(v):
                 if not v:

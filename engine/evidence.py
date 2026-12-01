@@ -208,14 +208,43 @@ def refute_record(target: Path) -> Dict | None:
     return None
 
 
-def _wire_capture_files(where: Path) -> List[Path]:
+def _wire_capture_files(where: Path, stem: str = "") -> List[Path]:
+    """Wire captures that belong to THIS write-up, never the whole tier.
+
+    `where` is the finding's parent directory, so an unscoped `rglob` pooled every
+    item in `primitives/` together. Measured 2026-11-30: a notes lane's write-up was
+    graded on `primitives/attach-blob-survives-deletion/`'s captures — a different
+    item, a different host — while its own evidence folder was never read. That is
+    the same cross-item pooling `collect()` was hardened against (see its comment on
+    the two 2026-11-05 failures); it was simply left open on this path.
+
+    Ownership rule, matching `collect()`: a capture is this write-up's when it sits
+    in the item's own `<slug>/` folder, in a `<slug>-*` sidecar beside it (the
+    `<slug>-evidence/` convention lanes reach for), or is named `<slug>.*`. For a
+    tier DIRECTORY target (`stem` empty) the whole subtree is its own, as before.
+    Under-claiming is safe here: the fix for a write-up with no capture of its own is
+    to name one after it. Over-claiming grades a finding on someone else's evidence.
+    """
     if not where or not where.is_dir():
         return []
+    roots: List[Path] = []
+    if stem:
+        roots = [where / stem] + sorted(
+            q for q in where.glob(stem + "-*") if q.is_dir())
+    else:
+        roots = [where]
     out: List[Path] = []
-    for q in where.rglob("*"):
-        if q.is_file() and str(q).lower().endswith(WIRE_CAPTURE_SUFFIXES):
-            out.append(q)
-    return sorted(out)
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for q in root.rglob("*"):
+            if q.is_file() and str(q).lower().endswith(WIRE_CAPTURE_SUFFIXES):
+                out.append(q)
+    if stem:
+        for q in sorted(where.glob(stem + ".*")):
+            if q.is_file() and str(q).lower().endswith(WIRE_CAPTURE_SUFFIXES):
+                out.append(q)
+    return sorted(dict.fromkeys(out))
 
 
 def _corpus_rows(text: str) -> List[Dict]:
@@ -289,10 +318,16 @@ def collect(target: Path) -> List[Path]:
             return found
         # A same-named folder is this finding's own evidence directory (one folder per
         # finding), so it is searched before any shared directory.
-        own_dir = target.with_name(target.stem)
-        if own_dir.is_dir():
-            found += sorted(q for q in own_dir.rglob("*.result.json")
-                            if q not in found and not _is_control_artifact(q))
+        # ... and so is a `<slug>-*` sidecar beside it: lanes reach for
+        # `<slug>-evidence/`, and an artifact there was invisible to this scan while
+        # the tier-wide wire-capture sweep handed the write-up a SIBLING item's
+        # captures instead (measured 2026-11-30).
+        own_dirs = [q for q in [target.with_name(target.stem)] + sorted(
+            target.parent.glob(target.name.split(".")[0] + "-*")) if q.is_dir()]
+        if own_dirs:
+            for own_dir in own_dirs:
+                found += sorted(q for q in own_dir.rglob("*.result.json")
+                                if q not in found and not _is_control_artifact(q))
             if found:
                 return found[:MAX_SCAN]
         # NO blanket directory sweep for a flat-tier file. Two measured failures, in both
@@ -360,7 +395,7 @@ def _check(text: str, artifacts: List[Path], where: Path,
     # Wire evidence that did not come from poc_runtime: corpus entries the finding
     # cites by hash, and proxy captures saved next to it.
     rows += _corpus_rows(text)
-    for bp in _wire_capture_files(where):
+    for bp in _wire_capture_files(where, name.split(".")[0] if name else ""):
         rows.append({"file": str(bp), "verdict": "WIRE-CAPTURE", "urls": [],
                      "age_days": None, "matches_finding": True, "steps": 0,
                      "wire": True})

@@ -404,7 +404,13 @@ def brief_for(item: dict, eng: Path, graph: dict, requests: int, role: str) -> d
     # tie: lane 2 of the 2026-11-12 wave loaded `hunt-misc` for a 262-endpoint SSR render
     # surface and lost its chains with it.
     label = item.get("class", "")
-    blob = " ".join(filter(None, [item.get("title", ""), " ".join(item.get("needs") or []),
+    # `needs` is the graph's slug reading and `needs_text` the chain line's words; the
+    # ladder scores text, so it reads both. With slugs alone a lane whose line said
+    # ``needs `authenticated session on online.factorco.example`` was briefed without
+    # `hunt-session` (2026-11-26 replay).
+    needs_blob = " ".join(dict.fromkeys((item.get("needs") or [])
+                                        + (item.get("needs_text") or [])))
+    blob = " ".join(filter(None, [item.get("title", ""), needs_blob,
                                   "" if label in ("", "other") else label]))
     rungs = skill_graph.ladder(blob, graph, top=4)
     if not rungs:
@@ -491,6 +497,7 @@ def brief_for(item: dict, eng: Path, graph: dict, requests: int, role: str) -> d
         "age_days": item.get("age_days", 0),
         "stalled": bool(item.get("stalled")),
         "needs": item.get("needs") or [],
+        "needs_text": item.get("needs_text") or [],
         "role": role,
         "skills": [{"name": r["skill"], "gated": r["gated"], "via": r["via"],
                     "defer_to": r["defer_to"]} for r in rungs],
