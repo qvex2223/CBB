@@ -84,6 +84,11 @@
             "type": "command",
             "command": "python3 /home/qvex/security-research/BugHunter/scripts/error-log.py",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 /home/qvex/security-research/BugHunter/scripts/path-hint.py",
+            "timeout": 15
           }
         ]
       },
@@ -157,6 +162,23 @@
           {
             "type": "command",
             "command": "python3 /home/qvex/security-research/BugHunter/scripts/mcp-hint.py",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 /home/qvex/security-research/BugHunter/scripts/path-hint.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "deep-hunter|scout|refuter",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/qvex/security-research/BugHunter/scripts/lane-start-context.py",
             "timeout": 15
           }
         ]

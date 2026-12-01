@@ -91,6 +91,15 @@ BLOCKED-<why> / STALLED-<why>), requests fired, file paths, one line "what worke
 on this stack". Every claim in the handback cites a file path, an `audit.jsonl` row or a corpus
 `sha256` that EXISTS — an invented quote is worse than no handback.
 
+**A harness refusal is final — never re-send the same write through another tool.** The client
+refuses a subagent's `Write` of a platform report (`report*.md`: "Subagents should return findings
+as text, not write report files"). On 2026-11-30 a lane answered that refusal with `cat > report… <<EOF`
+in Bash: the same write by a second route, which the safety floor forbids. Your write-up files
+(`finding.md`, the PoC spec, `hosts/`, `notes.md`, `leads/`, `primitives/`) are yours to write as
+always; the platform REPORT text goes into your handback instead, after the ≤10 summary lines, in one
+fenced block headed with the path it belongs at — the orchestrator writes the file. The same holds
+for any other refused call: say in the handback what was refused and what it would have done.
+
 ---
 
 ## The crit/high doctrine

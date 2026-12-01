@@ -1907,6 +1907,8 @@ ENGINE_MODULES = {
     # Read Caido's sqlite in place (mode=ro) — the route when the Caido MCP is down, and
     # never a copy: a copy of the 6.5 GB raw store filled /tmp on 2026-11-30.
     "caido-db": "caido_db",
+    # The audit trail across ALL rotations — `grep audit.jsonl` reads one generation.
+    "audit": "audit_query",
 }
 
 
@@ -2236,6 +2238,8 @@ def main() -> int:
                      "sessions: `list`, `login <name> --url`, `adopt`, `use`, `paths`, `export`"),
         ("cleanup", "what our lanes created on our own accounts and the read-back that it is gone: "
                     "`add`, `done --check`, `stuck --why`, `list`, `brief` (one cleanup lane)"),
+        ("audit", "search the request audit trail across every rotation: "
+                  "`cbh audit <url-substring> --since <iso> --count`"),
         ("caido-db", "read Caido's captured history in place, read-only, zero requests: "
                      "`info`, `list --host`, `show <id> --body --decode`, `grep <re> --host`"),
         ("browser", "`browser doctor`: which engagement the browser resolved, Caido route, "

@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import pathlib
 import sys
@@ -636,78 +637,117 @@ def main(argv: list[str]) -> int:
         print(f"bbcurl: paced {waited:.1f}s ({eng.name} budget {eng.min_interval}s)",
               file=sys.stderr)
 
-    rc = subprocess.call(cmd)
+    # The audit row is written whatever happens after curl returns: until 2026-12-01 it was
+    # the LAST step, so an exception in the corpus save, or a SIGTERM from a lane's
+    # `timeout`, lost the row of a request that had already left the box.
+    entry = {"source": "bbcurl", "engagement": eng.name, "urls": urls, "exit_code": None}
+    rc = None
 
-    if body_path:
-        try:  # the operator's output comes first, always
-            with open(body_path, "rb") as fh:
-                shutil.copyfileobj(fh, sys.stdout.buffer)
-            sys.stdout.buffer.flush()
-        except Exception:  # noqa: BLE001
-            pass
+    def _on_term(signum, _frame):
+        raise SystemExit(128 + signum)
 
-    # 4. Audit trail. Best-effort: a logging failure must never mask curl's result.
-    entry = {"source": "bbcurl", "engagement": eng.name, "urls": urls, "exit_code": rc}
-    entry.update(_read_stats(stats_path))
-
-    # 5. Response corpus: hash the body, keep one copy per distinct answer, and
-    #    record the (redacted) request that produced it so a PoC spec can be
-    #    generated later instead of retyped.
-    if "http_code" not in entry:
-        _fill_status_from_headers(entry, hdr_path or _own_header_path(argv))
-    captured = body_path or (_own_output_path(argv) if not no_store else None)
-    if captured and "size_download" not in entry:
-        try:
-            entry["size_download"] = os.path.getsize(captured)
-        except OSError:
-            pass
-    if captured and not responses.disabled():
-        entry.update(responses.save(eng.name, Path(captured),
-                                    Path(hdr_path) if hdr_path else None))
-        # `cookie_args + argv`, in the order they reach curl: an inline -b is rewritten in
-        # argv, but a -b this wrapper ADDED lives only in cookie_args, and an audit row
-        # that omits it does not describe the request that was sent. The values are
-        # redacted either way, so this records that a cookie went, never which.
-        entry["req"] = responses.redact([*cookie_args, *argv])
-    # 5b. Wire signals (advisory): body on a 3xx, data inside a refusal, a secret in
-    #     the body. Read from the RAW capture before the temp file goes away; the
-    #     stored copy is scrubbed. hunt-nudge prints them; nothing here can fail a run.
-    if captured:
-        try:
-            with open(captured, "rb") as fh:
-                sigs = responses.wire_signals(entry, fh.read(responses.MAX_STORE))
-            if sigs:
-                entry["signals"] = sigs
-                for s in sigs:
-                    print(f"bbcurl: SIGNAL {s['signal']} (status {s.get('status')}) — {s['next']}",
-                          file=sys.stderr)
-        except Exception:  # noqa: BLE001
-            pass
-    # 5c. Throttle penalty. The status is known now, so a 429 brakes the NEXT
-    #     request instead of being ignored (measured: 12 consecutive 429s with
-    #     the following request one second behind each of them).
     try:
-        retry_after = _retry_after_from_headers(hdr_path or _own_header_path(argv))
-        for url in urls:
-            rec = broker.note_throttle(url, entry.get("http_code"), retry_after=retry_after)
-            if rec:
-                entry["throttle"] = rec
-                print(f"bbcurl: THROTTLED {rec['host']} — {rec['status']}, "
-                      f"strike {rec['strikes']}, next request to it held "
-                      f"{rec['penalty_seconds']:g}s", file=sys.stderr)
-                break
-    except Exception:  # noqa: BLE001 - never let the brake mask curl's own result
-        pass
-    for tmp in (body_path, hdr_path):
-        if tmp:
+        prev_term = signal.signal(signal.SIGTERM, _on_term)
+    except Exception:  # noqa: BLE001 - not the main thread: keep the default
+        prev_term = None
+    try:
+        rc = subprocess.call(cmd)
+        # One retry when curl says NOTHING was sent: 6 = name did not resolve, 7 = connect
+        # refused/unreachable. Session a88836f2 lost lane calls to transient resolver and
+        # connect blips that a second try answered. Never on 28 (a timeout may have
+        # reached the target) or any later error, never for a multi-URL batch (it would
+        # re-send the URLs that succeeded), never when the caller set curl's own --retry.
+        if (rc in (6, 7) and len(urls) == 1 and not os.environ.get("BBCURL_NO_RETRY")
+                and not any(a == "--retry" or a.startswith("--retry") for a in argv)):
+            print(f"bbcurl: curl exit {rc} (nothing sent) — retrying once in 2s", file=sys.stderr)
+            entry["retried_after_exit"] = rc
+            time.sleep(2)
+            rc = subprocess.call(cmd)
+
+        if body_path:
+            try:  # the operator's output comes first, always
+                with open(body_path, "rb") as fh:
+                    shutil.copyfileobj(fh, sys.stdout.buffer)
+                sys.stdout.buffer.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 4. Audit trail. Best-effort: a logging failure must never mask curl's result.
+        entry["exit_code"] = rc
+        entry.update(_read_stats(stats_path))
+
+        # 5. Response corpus: hash the body, keep one copy per distinct answer, and
+        #    record the (redacted) request that produced it so a PoC spec can be
+        #    generated later instead of retyped.
+        if "http_code" not in entry:
+            _fill_status_from_headers(entry, hdr_path or _own_header_path(argv))
+        captured = body_path or (_own_output_path(argv) if not no_store else None)
+        if captured and "size_download" not in entry:
             try:
-                os.unlink(tmp)
+                entry["size_download"] = os.path.getsize(captured)
             except OSError:
                 pass
-    try:
-        broker.audit(entry)
-    except Exception:  # noqa: BLE001
-        pass
+        if captured and not responses.disabled():
+            try:
+                entry.update(responses.save(eng.name, Path(captured),
+                                            Path(hdr_path) if hdr_path else None))
+            except Exception as e:  # noqa: BLE001 - the corpus is a convenience, the row is not
+                entry["corpus_error"] = f"{type(e).__name__}: {e}"[:200]
+            # `cookie_args + argv`, in the order they reach curl: an inline -b is rewritten in
+            # argv, but a -b this wrapper ADDED lives only in cookie_args, and an audit row
+            # that omits it does not describe the request that was sent. The values are
+            # redacted either way, so this records that a cookie went, never which.
+            entry["req"] = responses.redact([*cookie_args, *argv])
+        # 5b. Wire signals (advisory): body on a 3xx, data inside a refusal, a secret in
+        #     the body. Read from the RAW capture before the temp file goes away; the
+        #     stored copy is scrubbed. hunt-nudge prints them; nothing here can fail a run.
+        if captured:
+            try:
+                with open(captured, "rb") as fh:
+                    sigs = responses.wire_signals(entry, fh.read(responses.MAX_STORE))
+                if sigs:
+                    entry["signals"] = sigs
+                    for s in sigs:
+                        print(f"bbcurl: SIGNAL {s['signal']} (status {s.get('status')}) — {s['next']}",
+                              file=sys.stderr)
+            except Exception:  # noqa: BLE001
+                pass
+        # 5c. Throttle penalty. The status is known now, so a 429 brakes the NEXT
+        #     request instead of being ignored (measured: 12 consecutive 429s with
+        #     the following request one second behind each of them).
+        try:
+            retry_after = _retry_after_from_headers(hdr_path or _own_header_path(argv))
+            for url in urls:
+                rec = broker.note_throttle(url, entry.get("http_code"), retry_after=retry_after)
+                if rec:
+                    entry["throttle"] = rec
+                    print(f"bbcurl: THROTTLED {rec['host']} — {rec['status']}, "
+                          f"strike {rec['strikes']}, next request to it held "
+                          f"{rec['penalty_seconds']:g}s", file=sys.stderr)
+                    break
+        except Exception:  # noqa: BLE001 - never let the brake mask curl's own result
+            pass
+        for tmp in (body_path, hdr_path):
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    except SystemExit:
+        entry["interrupted"] = True
+        raise
+    finally:
+        if prev_term is not None:
+            try:
+                signal.signal(signal.SIGTERM, prev_term)
+            except Exception:  # noqa: BLE001
+                pass
+        if rc is not None:
+            entry["exit_code"] = rc
+        try:
+            broker.audit(entry)
+        except Exception:  # noqa: BLE001
+            pass
     return rc
 
 

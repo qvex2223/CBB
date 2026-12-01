@@ -147,19 +147,53 @@ def resolve_dir(explicit=None) -> Path:
 
 
 # ------------------------------------------------------------------ rotation
+# The audit trail is evidence, not a cache: a lane counts its own rows in it and a report
+# cites them. Three 10 MB generations held ~2 days across every engagement, and on
+# 2026-11-30 one mid-lane rotation made four lanes report the log as "under-recording"
+# (their rows were in audit.jsonl.1). Keep more of it, and read it through audit_files().
+AUDIT_KEEP = 12
+
+
 def rotate(path: Path, max_mb=DEFAULT_MAX_MB, keep=DEFAULT_KEEP) -> bool:
-    """Rotate `path` if it is at/over the cap. Returns True if rotation happened."""
+    """Rotate `path` if it is at/over the cap. Returns True if rotation happened.
+
+    Serialised with a flock: several bbcurl processes append at once, and two that both saw
+    the file over the cap used to rotate twice, shuffling a fresh row one generation deeper.
+    """
     if not path.exists() or path.stat().st_size < max_mb * 1024 * 1024:
         return False
-    oldest = path.with_suffix(path.suffix + f".{keep}")
-    if oldest.exists():
-        oldest.unlink()
-    for i in range(keep - 1, 0, -1):
-        src = path.with_suffix(path.suffix + f".{i}")
-        if src.exists():
-            src.rename(path.with_suffix(path.suffix + f".{i + 1}"))
-    path.rename(path.with_suffix(path.suffix + ".1"))
-    return True
+    lock = None
+    try:
+        import fcntl
+        lock = open(str(path) + ".rotate.lock", "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except Exception:  # noqa: BLE001 - no lock is still a rotation
+        lock = None
+    try:
+        if not path.exists() or path.stat().st_size < max_mb * 1024 * 1024:
+            return False                      # another process rotated while we waited
+        oldest = path.with_suffix(path.suffix + f".{keep}")
+        if oldest.exists():
+            oldest.unlink()
+        for i in range(keep - 1, 0, -1):
+            src = path.with_suffix(path.suffix + f".{i}")
+            if src.exists():
+                src.rename(path.with_suffix(path.suffix + f".{i + 1}"))
+        path.rename(path.with_suffix(path.suffix + ".1"))
+        return True
+    finally:
+        if lock is not None:
+            lock.close()
+
+
+def audit_files(directory=None) -> list[Path]:
+    """audit.jsonl and every rotation of it, newest first (live, .1, .2, …)."""
+    d = Path(directory) if directory else Path(os.environ.get("CBH_MEMORY_DIR") or
+                                                Path(__file__).resolve().parent.parent / "hunt-memory")
+    live = d / "audit.jsonl"
+    gens = sorted((p for p in d.glob("audit.jsonl.*") if p.suffix[1:].isdigit()),
+                  key=lambda p: int(p.suffix[1:]))
+    return ([live] if live.exists() else []) + gens
 
 
 def _backups(path: Path):
@@ -191,10 +225,10 @@ class Memory:
     def _ensure(self):
         self.targets_dir.mkdir(parents=True, exist_ok=True)
 
-    def _append(self, filename: str, record: dict):
+    def _append(self, filename: str, record: dict, keep=None):
         self._ensure()
         path = self.dir / filename
-        rotate(path, self.max_mb, self.keep)
+        rotate(path, self.max_mb, keep or self.keep)
         with path.open("a", encoding="utf-8") as fh:
             # redact() masks credential-shaped KEYS; _scrub_pii masks identity VALUES
             # wherever they sit — including inside free-text notes, which is how an IIN
@@ -334,7 +368,7 @@ class Memory:
         """Append one outbound-request record. Called by poc_runtime after each fire."""
         rec = dict(record)
         rec.setdefault("timestamp", _now())
-        return self._append("audit.jsonl", rec)
+        return self._append("audit.jsonl", rec, keep=max(self.keep, AUDIT_KEEP))
 
     # ----------------------------------------------------------------- reads
     def pickup(self, target: str, untested=None) -> dict:

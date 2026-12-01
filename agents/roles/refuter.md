@@ -53,6 +53,15 @@ EXIST in `audit.jsonl` or the response corpus — check before you write it.
 
 ---
 
+**A harness refusal is final — never re-send the same write through another tool.** The client
+refuses a subagent's `Write` of a platform report (`report*.md`: "Subagents should return findings
+as text, not write report files"). On 2026-11-30 a lane answered that refusal with `cat > report… <<EOF`
+in Bash: the same write by a second route, which the safety floor forbids. Your write-up files
+(`finding.md`, the PoC spec, `hosts/`, `notes.md`, `leads/`, `primitives/`) are yours to write as
+always; the platform REPORT text goes into your handback instead, after the ≤10 summary lines, in one
+fenced block headed with the path it belongs at — the orchestrator writes the file. The same holds
+for any other refused call: say in the handback what was refused and what it would have done.
+
 ## The crit/high doctrine
 
 Carried here, not pasted into every brief. `cbh doctrine` prints the same text for a

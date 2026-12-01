@@ -848,6 +848,45 @@ def close(path: str, verdict: str, note: str) -> int:
     return 0
 
 
+# Verdicts about the TARGET. A STALLED/NEEDS-RETRY banner is our tooling, not a verdict,
+# and BLOCKED waits for the operator; neither counts toward the reopen limit.
+TARGET_VERDICT_RE = re.compile(
+    r"^(?:\*\*Status:\*\*|Previous status:)\s*\**\s*(REFUTED|EXHAUSTED|PROVEN)\b[^\n]*", re.M)
+REOPEN_FREE = 1
+
+
+def target_closures(text: str) -> list[str]:
+    """Every banner (current and `Previous status:`) that closed the item on the target."""
+    return [m.group(0).strip() for m in TARGET_VERDICT_RE.finditer(text)]
+
+
+def reopen(path: str, note: str, again: str = "") -> int:
+    """Re-open a closed item, showing what was already measured.
+
+    Session a88836f2 (2026-11-30): five items were reopened to get a lane past agent-gate,
+    and three of them closed again with the same verdict. The first reopen stays free —
+    one of those was right (the question the file is named for had never been fired). Once
+    an item has been closed on the target REOPEN_FREE+1 times, a reopen must say what is new
+    (`--again`); the earlier verdicts are printed either way so the brief can build on them.
+    """
+    p = Path(path)
+    if not p.is_absolute():
+        eng = resolve_engagement()
+        p = (eng / path) if eng and not p.exists() else p
+    if not p.exists():
+        return close(path, "stalled", note)       # close() prints the refusal
+    prior = target_closures(p.read_text(encoding="utf-8", errors="replace"))
+    if prior:
+        print(f"{len(prior)} earlier verdict(s) on the target — build the brief on them:")
+        for b in prior[:4]:
+            print("    " + (b[:220] + ("…" if len(b) > 220 else "")))
+    if len(prior) > REOPEN_FREE and not again.strip():
+        print(f"\nREFUSED: closed on the target {len(prior)} times already. Reopen only with what is "
+              "NEW since then:\n    cbh leads reopen <file> --note \"…\" --again \"<new vector or new fact>\"")
+        return 2
+    return close(str(p), "stalled", note + (f" — NEW: {again.strip()}" if again.strip() else ""))
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "close":
@@ -871,8 +910,11 @@ def main(argv=None) -> int:
         ap.add_argument("--note", required=True,
                         help="why the last lane did not answer it, e.g. \"browser lane busy, "
                              "worker killed at 20 min\"")
+        ap.add_argument("--again", default="",
+                        help="required once the item has been closed on the target twice: "
+                             "the vector or fact that is NEW since the last closures")
         a = ap.parse_args(argv[1:])
-        return close(a.file, "stalled", a.note)
+        return reopen(a.file, a.note, a.again)
     ap = argparse.ArgumentParser(prog="cbh leads")
     ap.add_argument("program", nargs="?", default="")
     # `--project` is what `cbh census`/`cbh autohunt` call the same thing, and spelling it

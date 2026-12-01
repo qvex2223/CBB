@@ -41,7 +41,7 @@ RULES: list[tuple[str, list[str]]] = [
         "in well under a second, which is a refusal, not a slow host:",
         "  1. Caido's intercept queue is PAUSED, so every proxied request is being held:",
         "     caido_intercept_status -> if PAUSED, caido_intercept_control {\"action\":\"resume\"}.",
-        "  2. The target RSTs a MITM'd HTTP/2 connection (mail.ru does). This engagement needs",
+        "  2. The target RSTs a MITM'd HTTP/2 connection (webmail.example does). This engagement needs",
         "     the direct lane: a `playwright-direct` marker next to browser-state.json, then a",
         "     restarted Playwright MCP server. Operator-side; ask, do not create controls.",
         "  3. Caido itself is wedged: scripts/caido-up.sh, or CBH_PLAYWRIGHT_CAIDO=off at the",

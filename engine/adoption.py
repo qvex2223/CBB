@@ -58,6 +58,15 @@ import vectors  # noqa: E402  the four registration tables
 
 # ---------------------------------------------------------------- registration
 
+
+def _audit_names(base) -> tuple:
+    """audit.jsonl and every rotation, newest first — the count of generations is memory.py's."""
+    try:
+        from memory import audit_files  # type: ignore
+        return tuple(p.name for p in audit_files(base))
+    except Exception:  # noqa: BLE001
+        return ("audit.jsonl", "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.3")
+
 def registered() -> Dict[str, List[str]]:
     """Every class any table knows, mapped to the tables that carry it.
 
@@ -122,7 +131,7 @@ def audit_by_host(memdir: Path | None = None) -> Counter:
     """
     base = (memdir or vectors.resolve_dir())
     out: Counter = Counter()
-    for name in ("audit.jsonl", "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.3"):
+    for name in _audit_names(base):
         f = base / name
         if not f.is_file():
             continue
@@ -152,7 +161,7 @@ def audit_window(memdir: Path | None = None) -> Tuple[str, str]:
     """
     base = (memdir or vectors.resolve_dir())
     first, last = "", ""
-    for name in ("audit.jsonl.3", "audit.jsonl.2", "audit.jsonl.1", "audit.jsonl"):
+    for name in tuple(reversed(_audit_names(base))):
         f = base / name
         if not f.is_file():
             continue
@@ -175,7 +184,7 @@ def audit_urls(memdir: Path | None = None) -> List[str]:
     """Every url in the audit log, for the per-endpoint detail of `--class`."""
     base = (memdir or vectors.resolve_dir())
     out: List[str] = []
-    for name in ("audit.jsonl", "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.3"):
+    for name in _audit_names(base):
         f = base / name
         if not f.is_file():
             continue

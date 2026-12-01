@@ -243,6 +243,54 @@ def replay(eng: Path) -> list[str]:
     return L
 
 
+def _pin_dns(cache_file: str) -> None:
+    """Answer every name lookup the gates make from one file shared by both runs.
+
+    `stop_gate.next_hosts` resolves candidate names live with a 1.5 s timeout, so the
+    `next_hosts=` count flapped 5 <-> 6 between two runs of the SAME code (2026-12-01),
+    and a before/after diff showed it as a change. The first run records each answer
+    (as the caller saw it, timeout included); every later run replays it.
+    """
+    import json as _json
+    import socket as _socket
+    path = Path(cache_file)
+    try:
+        memo = _json.loads(path.read_text()) if path.exists() else {}
+    except Exception:  # noqa: BLE001
+        memo = {}
+    real = _socket.getaddrinfo
+
+    def getaddrinfo(host, port, *a, **kw):
+        key = f"gai|{host}|{port}"
+        if key in memo:
+            if memo[key] is None:
+                raise _socket.gaierror(_socket.EAI_NONAME, "pinned: no answer")
+            return [tuple(x[:4]) + (tuple(x[4]),) for x in memo[key]]
+        try:
+            res = real(host, port, *a, **kw)
+            memo[key] = [list(r[:4]) + [list(r[4])] for r in res]
+            return res
+        except OSError:
+            memo[key] = None
+            raise
+    _socket.getaddrinfo = getaddrinfo
+    try:
+        import stop_gate as _sg  # type: ignore
+        if hasattr(_sg, "_resolves"):
+            orig = _sg._resolves
+
+            def _resolves(host, *a, **kw):
+                key = f"res|{host}"
+                if key not in memo:
+                    memo[key] = bool(orig(host, *a, **kw))
+                return memo[key]
+            _sg._resolves = _resolves
+    except Exception:  # noqa: BLE001
+        pass
+    import atexit
+    atexit.register(lambda: path.write_text(_json.dumps(memo, sort_keys=True)))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     ap.add_argument("--out", default="-", help="file to write the report to ('-' = stdout)")
@@ -271,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     # Measured 2026-11-17, forty minutes apart: 57142 -> 60714 on a batch of shared-mtime
     # leads, plus two rank swaps that read exactly like a regression.
     os.environ["CBH_NOW"] = args.as_of or dt.date.today().isoformat()
+    if os.environ.get("CBH_REPLAY_DNS_CACHE"):
+        _pin_dns(os.environ["CBH_REPLAY_DNS_CACHE"])
 
     global SLOTS
     row = client_mod.profile(args.client)

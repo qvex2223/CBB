@@ -11,7 +11,7 @@ report generator, so the PoC had never run (habr.com/ru/articles/1107742, 14 Nov
 
     cbh handback-verify < handback.txt
     cbh handback-verify path/to/handback.md
-    cbh handback-verify --engagement bizone/sberfactoring < handback.txt
+    cbh handback-verify --engagement bizone/factorco < handback.txt
 
 Exit 0 when every citation resolves, 1 when any does not, 2 on a usage error. It reads only; it
 sends nothing and writes nothing.
@@ -70,7 +70,12 @@ def audit_rows(memdir: Optional[Path] = None) -> List[Dict]:
     """Every audit row, live log and rotations. No limit: an older citation is still a citation."""
     out: List[Dict] = []
     base = _memdir(memdir)
-    for name in AUDIT_FILES:
+    try:
+        from memory import audit_files  # type: ignore
+        names = [q.name for q in audit_files(base)] or list(AUDIT_FILES)
+    except Exception:  # noqa: BLE001
+        names = list(AUDIT_FILES)
+    for name in names:
         f = base / name
         if not f.is_file():
             continue

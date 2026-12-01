@@ -70,7 +70,7 @@ function portOpen(host, port, ms = 700) {
 const caidoHost = process.env.CBH_CAIDO_HOST || '127.0.0.1';
 const caidoPort = Number(process.env.CBH_CAIDO_PORT || 8080);
 // Resolve the engagement first: a `playwright-direct` marker next to
-// browser-state.json skips Caido. mail.ru RST/hangs Chrome through MITM
+// browser-state.json skips Caido. webmail.example RST/hangs Chrome through MITM
 // (net::ERR_TOO_MANY_RETRIES) even with --disable-http2; curl/bbcurl still
 // work direct. Default remains Caido-on (silent proxy-less fallback was the bug).
 const statePath = process.env.CBH_PLAYWRIGHT_STORAGE_STATE || engagementState();
@@ -116,7 +116,7 @@ if (!['chromium', 'firefox', 'webkit'].includes(engine)) {
 const args = [path.join(runtimeDir, 'node_modules/@playwright/mcp/cli.js'),
   ...(headless ? ['--headless'] : []), '--browser', engine, '--output-dir', output];
 
-// Playwright's bundled Chromium is RST'd by mail.ru (and similar) as
+// Playwright's bundled Chromium is RST'd by webmail.example (and similar) as
 // net::ERR_TOO_MANY_RETRIES. Installed Google Chrome loads the same URL.
 // Override: CBH_PLAYWRIGHT_CHROME=/path/to/chrome
 // Chromium only: an --executable-path from this list would be the wrong binary for

@@ -12,15 +12,27 @@ deliberate SQL SLEEP arm needs more than the default.
 import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BBCURL = ROOT / "scripts" / "bbcurl"
 
+# A throwaway engagement, so the test does not depend on a live Targets/ folder (it failed
+# in every clean checkout while it named the real programme).
+_T = pathlib.Path(tempfile.mkdtemp())
+(_T / "Targets" / "lab" / "tarpit").mkdir(parents=True)
+(_T / "Targets" / "lab" / "tarpit" / "scope.md").write_text(
+    "# scope\n\n## In scope\n- `tarpit.example.test`\n", encoding="utf-8")
+(_T / "Targets" / "lab" / "tarpit" / "profile.json").write_text("{}", encoding="utf-8")
+
 
 def dry_run(*args, env=None):
     e = dict(os.environ)
-    e["CBH_PROJECT"] = "standoff365/itintegrator"
+    e["CBH_PROJECT"] = "lab/tarpit"
+    e["CBH_TARGETS_ROOT"] = str(_T / "Targets")
+    e["CBH_MEMORY_DIR"] = str(_T / "mem")
+    e["CBH_CAIDO_AUTOSTART"] = "off"
     e.pop("BBCURL_CONNECT_TIMEOUT", None)
     e.pop("BBCURL_MAX_TIME", None)
     if env:
@@ -30,7 +42,7 @@ def dry_run(*args, env=None):
 
 
 class DefaultTimeoutTest(unittest.TestCase):
-    URL = "https://itintegrator.example/"
+    URL = "https://tarpit.example.test/"
 
     def test_defaults_are_added_when_the_caller_sets_neither(self):
         out = dry_run("-s", self.URL)

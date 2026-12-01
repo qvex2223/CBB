@@ -71,7 +71,10 @@ RESTRICTED = {
 }
 
 ABSENT = {
-    "whois": ("no `apt` on this box, and it was never installed", "nothing to do: `engine/scope.py` falls back to **RDAP over HTTPS**, so `cbh scope --resolve --whois` still answers"),
+    "whois": ("no `apt` on this box, and it was never installed; outbound TCP/43 is blocked too, so a hand-rolled socket query fails (`No route to host`)",
+              "IP ownership: `engine/scope.py` falls back to **RDAP over HTTPS**, so `cbh scope --resolve --whois` still answers. "
+              "**Domain** ownership of `.ru`/`.su`/`.рф` has no RDAP (rdap.org answers 403): dig the registry instead — "
+              "`dig +short NS <domain> @a.dns.ripn.net` plus an NXDOMAIN control on an invented sibling. Never brief a lane that `whois` exists"),
     "semgrep": ("pip/docker only, and this box has no `pip`, `pipx` or `docker`. 31 call sites in our own skills, almost all in `hunt-source-aware-sast` — **that skill's static baseline does not run here**", "`gitleaks` + `trivy fs` + `jsluice`, and say in the write-up that no SAST pass happened"),
     "trufflehog": ("`go install` refuses it (replace directives) and the release-tarball path is sandbox-blocked", "`gitleaks` to find, then `~/security-research/tools/data/keyhacks.md` to **validate** the hit by hand"),
     "arjun": ("no `pip`", "`ffuf` against a param wordlist, or `katana` + `qsreplace`"),

@@ -86,7 +86,9 @@ pacing to make a fan-out faster.
 | `engine/client.py` (`cbh client`) | The one client-capability table; every detector delegates to it. |
 | `engine/scope.py` (`/scope`, `--resolve`, `--whois`) | Default-deny scope gate; netblock programs require DNS resolution into declared ranges. `UNVERIFIED` ≠ approved. A program that publishes names and netblocks as SEPARATE assets (the domain does not live in the ranges) declares `<!-- scope-mode: independent-assets -->` in its `scope.md` — then a name passes on its name rule and an address on its range; without the line the netblocks resolve-gate every name. `--selftest` after edits. |
 | `engine/pacing.py` + `Targets/<name>/profile.json` | Global per-engagement request budget (`min_interval_seconds`, `max_concurrency`, `required_headers`, `required_cookie` — a mandated cookie CANNOT be a required header: `-H "Cookie:"` replaces what `-b` sent and drops the lane's jar), `flock`'d across processes. Change numbers in `profile.json`, not prose. No profile → 10 s default. |
-| `scripts/bbcurl` | curl with scope check, pacing, mandatory headers, audit, response corpus. `--bb-dry-run`, `--resolve`/`--connect-to` supported (scope checked on the pinned address). `--bb-caido` routes a proof request through Caido (refuses if Caido is down or a pin would not hold; `docs/caido.md`). Don't use `-o /dev/stdout` (deadlocks). |
+| `scripts/bbcurl` | curl with scope check, pacing, mandatory headers, audit, response corpus. `--bb-dry-run`, `--resolve`/`--connect-to` supported (scope checked on the pinned address). `--bb-caido` routes a proof request through Caido (refuses if Caido is down or a pin would not hold; `docs/caido.md`). Don't use `-o /dev/stdout` (deadlocks). The audit row is written even when the run is killed (`"interrupted": true`); curl exit 6/7 (nothing sent) is retried once, never 28. |
+| `scripts/bbarm` | The lane's `fire.sh`, once: `bbarm <label> [--account <name>] [curl args] <url>` → one row (method, status, bytes, sha, content-type, Location, body head), body/headers kept as `<label>.body/.hdr` in the lane dir. `--account` sends a PRIVATE copy of that account's jar, so a sibling lane rewriting the shared jar cannot switch identity mid-arm. |
+| `cbh audit` (`engine/audit_query.py`) | The audit trail across EVERY rotation (`audit.jsonl`, `.1` … `.12`): `cbh audit <url-substring> --since <iso> --count`. `grep audit.jsonl` reads one generation and reads a rotation as "under-recording". |
 | `scripts/bbscan sqlmap …` / `bbscan nmap …` | Gated wrapper for tools that send their own traffic. Details `docs/bbscan.md`. |
 | `scripts/browser-run` | Account-aware browser lane that needs NO `/mcp` reconnect: `--account <name>` picks the profile per RUN, so one lane can drive buyer1 then buyer2 (a two-identity arm). Every navigation and `evaluate` goes through `scripts/mcp-gate.py` — scope, pacing, audit — and a gate that cannot answer is a refusal. `--isolated` for an unauthenticated render; an account lane refuses a busy profile instead of silently going logged-out. `docs/browser-run.md`. |
 | `engine/poc_runtime.py` (`/poc-run`) | Fires a PoC spec, captures redirect chain + `Set-Cookie`, judges in code, writes `.result.json`. Multi-step `steps` with captures. A followed redirect without `final_url_contains`/`no_redirect` → INCONCLUSIVE. |
@@ -101,11 +103,12 @@ pacing to make a fan-out faster.
 | `engine/responses.py` | Response corpus + PII scrub (`iin`, `msisdn`, `phone*`, …) on every write path. `cbh diff <url> [--fields]`, `cbh spec <url>`. |
 | `scripts/mcp-gate.py` + `runtime/inline-gate.mjs` | Scope/pacing/audit for Caido and Playwright MCP calls — the hook version under Claude Code, the inline version everywhere else. Browser control URLs (`about:blank`, `data:`, `blob:`, `chrome://`, `file://`) send nothing and pass ungated; `view-source:` is gated on the URL it fetches; pausing Caido's intercept queue is refused while a proxied browser is live. |
 | `engine/browser_hints.py` (`cbh browser hint`, `scripts/mcp-hint.py`) | A browser/proxy failure arrives with the remedy attached. `cbh browser doctor` prints the live lane state: engagement, Caido route, profile holder (EVERY profile — per-engine and per-account, not only `browser-profile/`), which `--user-data-dir` each live MCP server holds, Chrome, display. A lock held by a dead-but-unreaped process is not a holder, and a profile a server holds with NO lock is still busy — both are named. `cbh accounts login <name> --force` takes a profile from a stale lane of this workspace (SIGTERM, ≥30 min old, `--force-after` moves the floor); nothing else is ever signalled. |
-| `scripts/control-guard.py` (every agent) | Refuses a bulk rewrite whose needle is never proven non-empty (`grep -rl -- "$T"` + a file writer; use `"${T:?}"` or `[ -n "$T" ] \|\| exit`) — the shape that rewrote 10 118 files on 2026-11-30 — and any copy of Caido's database. For workers it also guards controls and the engagement record. |
+| `scripts/control-guard.py` (every agent) | Refuses a bulk rewrite whose needle is never proven non-empty (`grep -rl -- "$T"` + a file writer; use `"${T:?}"` or `[ -n "$T" ] \|\| exit`) — the shape that rewrote 10 118 files on 2026-11-30 — and any copy of Caido's database, and `pkill -f '<pat>'` whose pattern matches its own `bash -c` line (it kills itself; the bracket form `'[g]rep …'` passes). For workers it also guards controls and the engagement record. |
+| `engine/funnel_resolve.py` + `scripts/path-hint.py` + `scripts/lane-start-context.py` | A funnel path that does not exist, answered from the record: a `--demote` rename, the item whose `**Chain:**` GIVES that slug, a folder-form item, a near-spelling. `path-hint` (PostToolUse) answers a `No such file` on the spot; `lane-start-context` (SubagentStart) hands a new lane those resolutions and the hosts it shares with lanes still running. `agent-gate` denies a spawn only when NOT ONE funnel file its brief names exists. |
 | `scripts/sync_clients.py` | One `skills/` + `commands/` + `agents/roles/` source → every installed client's own location. `--check` is in the test suite. |
 
 Claude Code hooks (`skill-gate`, `crew-gate`, `hunt-nudge`, `hunt-stop-gate`, `session-brief`,
-`hunt-arm`, `agent-gate`, `control-guard`, `error-log`) run only if installed in
+`hunt-arm`, `agent-gate`, `control-guard`, `error-log`, `path-hint`, `lane-start-context`) run only if installed in
 `~/.claude/settings.json`: config `docs/setup/hooks.json`, install
 `python3 docs/setup/apply-hooks.py --apply`, restart. **A Claude session inside `Targets/<name>/`
 must open with the `session-brief` line; no brief → run `cbh doctor`.**
@@ -185,7 +188,9 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   one of `cbh autonomy`'s four reasons, declared on the file with a `**Park:**` line (held back for
   the operator; a `blocked` banner with no declaration stays workable and says so); `stalled` = our own tooling did not
   finish the lane (stays in the queue, flagged `RETRY`). Swapping them emptied a queue on
-  2026-11-11: `cbh leads reopen <file> --note "why"` undoes it.
+  2026-11-11: `cbh leads reopen <file> --note "why"` undoes it. It prints the earlier verdicts; the
+  first reopen is free, but an item closed on the target twice (REFUTED / EXHAUSTED / PROVEN — not
+  STALLED) reopens only with `--again "<what is new>"` (2026-11-30: 3 of 5 reopens closed the same way).
 - **One wave at a time, and the wave is decided from state, not from memory.** `cbh autohunt` reads
   the queue, the unproven claims, the chain hub and the remaining budget, then emits one brief per
   slot: the item, the skills to load, the skills to defer to, where a proof escalates, the disclosed
@@ -346,7 +351,9 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   unresolved path raises
   `ValueError: ... is not in the subpath of ...` on every engagement), replay there, and diff. The
   suite proves the code does what it was written to do; only the replay shows whether a lane, a brief
-  or a verdict moved — and it fires no requests.
+  or a verdict moved — and it fires no requests. **`python3 scripts/replay_compare.py [--before <rev>]
+  [--only <eng>]` does all of it in one command** (snapshot of only the files the replay reads on the
+  home volume, hardlink-or-copy, a worktree for `--before`, both runs pinned, the diff, cleanup).
 - Before any report: `/poc-run` → `/refute` → `cbh dedup` → `/validate`.
 - **Every candidate finding goes through `cbh triage <f>.md` the moment its write-up exists**
   (operator directive 2026-11-12), not at submission time — the gate decides what a finding is, not
@@ -380,7 +387,10 @@ Every step run against a target (request, PoC, browser action, exploit attempt) 
 project's own files as it happens: `hosts/<host>.md` scan-log row, `notes.md` open threads,
 `findings/` draft. Each worker writes its own rows and ONE `notes.md` bullet, then hands back ≤10
 lines (verdict, counts, file paths); the orchestrator spot-checks one claim per hand-back instead of
-re-reading the worker's files line by line. When a write-up mixes executed and predicted steps,
+re-reading the worker's files line by line. A platform report (`report*.md`) is the exception the
+client enforces: it refuses a subagent's `Write` of one, so the worker puts the report text in its
+hand-back (one fenced block, headed with its path) and the orchestrator writes the file — a worker
+re-sending the refused write through Bash is routing around a denial. When a write-up mixes executed and predicted steps,
 confirm with the operator which is which before logging anything as fact.
 
 ## Chat style

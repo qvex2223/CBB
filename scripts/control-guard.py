@@ -204,6 +204,60 @@ def _deny(reason: str) -> int:
     return 0
 
 
+_PKILL_RE = re.compile(r"(?:^|[;&|(`]\s*|\bsudo\s+)(pkill)\b([^;&|\n]*)")
+_PKILL_VALUE_OPTS = {"-u", "-U", "-g", "-G", "-P", "-s", "-t", "--signal", "--euid", "--uid",
+                     "--pgroup", "--group", "--parent", "--session", "--terminal", "--ns",
+                     "--nslist"}
+
+
+def self_kill_hazard(cmd: str, scan: str | None = None) -> str:
+    """`pkill -f '<pat>'` whose pattern matches this very command line.
+
+    The client runs the command as `bash -c '<command>'`, so the shell's own argv holds
+    the pattern and pkill kills the shell (exit 144, every later step lost). Session
+    a88836f2: `pkill -f 'grep -roh'` killed the lane's own command. The bracket trick
+    (`'[g]rep -roh'`) matches the target process but not the literal text, and passes.
+
+    `scan` is the command with heredoc bodies removed: a pkill quoted inside a heredoc
+    does not run. The pattern is still matched against the FULL text, which is what the
+    shell's argv holds.
+    """
+    import shlex
+    for m in _PKILL_RE.finditer(cmd if scan is None else scan):
+        try:
+            args = shlex.split(m.group(2))
+        except ValueError:
+            continue
+        short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--")
+                        and a not in _PKILL_VALUE_OPTS)
+        if "f" not in short and "--full" not in args:
+            continue
+        if "x" in short or "--exact" in args:    # -x needs the WHOLE cmdline to equal it
+            continue
+        clean, skip = [], False
+        for a in args:
+            if skip:
+                skip = False
+            elif a in _PKILL_VALUE_OPTS:
+                skip = True
+            elif not a.startswith("-"):
+                clean.append(a)
+        pat = clean[0] if clean else ""
+        if not pat:
+            continue
+        try:
+            hit = re.search(pat, cmd) is not None
+        except re.error:
+            hit = pat in cmd
+        if hit:
+            fixed = f"[{pat[0]}]{pat[1:]}" if pat[:1].isalnum() else pat
+            return ("CONTROL-GUARD: `pkill -f '" + pat + "'` matches this command's own shell "
+                    "(the client runs it as `bash -c '<command>'`), so it would kill itself "
+                    "and every step after it. Use the bracket trick so the pattern no longer "
+                    f"matches its own text: pkill -f '{fixed}'")
+    return ""
+
+
 def main() -> int:
     # A client that is not Claude Code carries none of the worker signals below, and one
     # such client edited profile.json in its first hunt (2026-11-10). So for anything
@@ -231,6 +285,13 @@ def main() -> int:
             hz = bulk_rewrite_hazard(raw, raw)
         if hz:
             return _deny(hz)
+        try:
+            from skill_signals import strip_heredocs  # type: ignore
+            sk = self_kill_hazard(raw, strip_heredocs(raw))
+        except Exception:  # noqa: BLE001
+            sk = self_kill_hazard(raw)
+        if sk:
+            return _deny(sk)
     if not other_client and not is_worker:
         return 0
     msg = ("CONTROL-GUARD: agents may not change engagement controls "

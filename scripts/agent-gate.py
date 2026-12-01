@@ -279,6 +279,50 @@ def _closed_leads(prompt: str, eng_dir: Path) -> list[tuple[str, str]]:
     return out
 
 
+# A brief that names a funnel file which does not exist sends the lane after nothing:
+# 44 worker results in session a88836f2 were `No such file or directory`, and the 19 paths
+# behind them were capability slugs turned into paths, files renamed by `--demote`, and
+# near-spellings (engine/funnel_resolve.py). Only a STRONG resolution refuses — the record
+# names the item the brief meant — and a path the brief is asking the lane to CREATE is
+# left alone.
+CREATE_CTX_RE = re.compile(
+    r"(?i)(?:\bNEW\b:?|\bwrite\b|\bcreate\b|\bsave\b|\bbank\b|\bdraft\b|\bmake\b|\bopen a\b)"
+    r"[^\n]{0,60}$")
+
+
+def _wrong_paths(prompt: str, eng_dir: Path) -> list[str]:
+    """Funnel paths the brief is BUILT on that do not exist, with what the record meant.
+
+    Denies only when NOT ONE leads/primitives/findings path in the brief exists — the lane's
+    own target is wrong, and the worker would open on `No such file`. When some paths
+    exist and others are stale citations, the spawn goes through and the SubagentStart
+    hook (scripts/lane-start-context.py) hands the worker the resolutions instead: a deny
+    there would cost the orchestrator a re-spawn for a lane that can already work.
+    """
+    try:
+        import funnel_resolve as FR  # type: ignore
+    except Exception:  # noqa: BLE001
+        return []
+    refs = [m for m in FR.REF_RE.finditer(prompt or "")
+            if m.group(1).startswith(("leads/", "primitives/", "findings/"))]
+    if any((eng_dir / m.group(1)).exists() for m in refs):
+        return []
+    out, seen = [], set()
+    for m in FR.REF_RE.finditer(prompt or ""):
+        rel = m.group(1)
+        if rel in seen or not rel.startswith(("leads/", "primitives/", "findings/")):
+            continue
+        seen.add(rel)
+        if (eng_dir / rel).exists():
+            continue
+        if CREATE_CTX_RE.search(prompt[max(0, m.start() - 80):m.start()]):
+            continue
+        found = FR.resolve(eng_dir, rel)
+        if FR.strong(found):
+            out.append(FR.describe(rel, found))
+    return out
+
+
 def gate_agent(ev: dict) -> int:
     ti = ev.get("tool_input") or {}
     if not isinstance(ti, dict):
@@ -334,6 +378,20 @@ def gate_agent(ev: dict) -> int:
                 "    cbh leads reopen <file> --note \"why it is not settled\"\n"
                 "A `stalled` closure is exempt and never reaches this message; `blocked` is "
                 "held back for the operator on purpose.\n"
+                "Override (audited): put `agent-gate: override <reason>` in the prompt."
+            )
+
+    if eng_dir is not None and prompt:
+        wrong = _wrong_paths(prompt, eng_dir)
+        if wrong:
+            _audit("deny-agent-wrong-path", ev)
+            return _deny(
+                "AGENT GATE: this brief names funnel files that do not exist, and the record "
+                "says which item was meant — the lane would spend its first calls on "
+                "`No such file`:\n" + "\n".join(wrong) + "\n"
+                "Re-send with the real path. A capability slug is what an item GIVES on its "
+                "`**Chain:**` line, never a file of its own. To name a file the lane should "
+                "CREATE, say so next to it (`write primitives/<slug>.md`, `NEW: …`).\n"
                 "Override (audited): put `agent-gate: override <reason>` in the prompt."
             )
 

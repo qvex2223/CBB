@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""bbarm — one gated request, one result row. The `fire.sh` every lane used to write.
+
+    CBH_PROJECT=<eng> bbarm <label> [--account mail0 | --jar FILE | --no-jar] [curl args…] <url>
+
+Session a88836f2 (2026-11-30): nearly every lane wrote its own `fire.sh` around bbcurl —
+same shape each time (label, jar, args → status, size, sha, content-type), and each copy
+had its own bugs: shared jars rewritten mid-lane, a hard-coded host, outputs dropped into
+the orchestrator's scratchpad. This is that helper, once:
+
+  * every request goes through `bbcurl` (scope, pacing, mandatory headers, audit, corpus);
+  * `--account <name>` sends a PRIVATE COPY of that account's `cookies.txt`, taken once per
+    lane dir, so a sibling lane rewriting the shared jar cannot change this lane's identity
+    mid-arm (`--refresh-jar` takes a new copy; `--keep-cookies` lets Set-Cookie update the copy);
+  * body and headers land in the lane dir as `<label>.body` / `<label>.hdr`;
+  * it prints ONE row: label, method, status, bytes, sha256[:12], content-type, Location on
+    a 3xx, and the first bytes of the body on one line — plus any bbcurl SIGNAL lines.
+
+Lane dir: `--dir`, else $CBH_LANE_DIR, else ~/.cache/cbhlane/<engagement>-<yyyymmdd>.
+Defaults: `-s --compressed --max-redirs 0`; a Firefox UA unless you pass `-A`/`-H User-Agent`.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "engine"))
+UA = "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0"
+LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _eng() -> Path | None:
+    try:
+        import lead_queue as LQ  # type: ignore
+        return LQ.resolve_engagement(os.environ.get("CBH_PROJECT", ""))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    label, rest = argv[0], argv[1:]
+    if not LABEL_RE.match(label):
+        print(f"bbarm: label must match {LABEL_RE.pattern} (got {label!r})", file=sys.stderr)
+        return 2
+    account = jar = lane_dir = None
+    no_jar = keep = refresh = False
+    curl: list[str] = []
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--account":
+            account = rest[i + 1]; i += 2; continue
+        if a == "--jar":
+            jar = rest[i + 1]; i += 2; continue
+        if a == "--dir":
+            lane_dir = rest[i + 1]; i += 2; continue
+        if a == "--no-jar":
+            no_jar = True; i += 1; continue
+        if a == "--keep-cookies":
+            keep = True; i += 1; continue
+        if a == "--refresh-jar":
+            refresh = True; i += 1; continue
+        curl.append(a); i += 1
+    eng = _eng()
+    if eng is None:
+        print("bbarm: no engagement — set CBH_PROJECT=<platform/program>", file=sys.stderr)
+        return 3
+    d = Path(lane_dir or os.environ.get("CBH_LANE_DIR") or
+             Path.home() / ".cache" / "cbhlane" / f"{eng.name}-{dt.date.today():%Y%m%d}")
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+
+    cookie: list[str] = []
+    if account and not no_jar:
+        import accounts  # type: ignore
+        src = Path(accounts.paths(eng, account)["cookies"])
+        if not src.exists():
+            print(f"bbarm: account {account!r} has no cookies.txt ({src}) — "
+                  f"`cbh accounts login {account}` / `cbh accounts export {account}`", file=sys.stderr)
+            return 3
+        copy = d / f"jar-{account}.txt"
+        if refresh or not copy.exists():
+            shutil.copy2(src, copy)
+            os.chmod(copy, 0o600)
+        cookie = ["-b", str(copy)] + (["-c", str(copy)] if keep else [])
+    elif jar and not no_jar:
+        cookie = ["-b", jar] + (["-c", jar] if keep else [])
+
+    body, hdr = d / f"{label}.body", d / f"{label}.hdr"
+    has_ua = any(x in ("-A", "--user-agent") for x in curl) or any(
+        x.lower().startswith("user-agent:") for x in curl)
+    method = "GET"
+    for j, x in enumerate(curl):
+        if x in ("-X", "--request") and j + 1 < len(curl):
+            method = curl[j + 1].upper()
+        elif x in ("-d", "--data", "--data-binary", "--data-raw", "--json", "-F", "--form") and method == "GET":
+            method = "POST"
+        elif x in ("-I", "--head"):
+            method = "HEAD"
+    cmd = [str(REPO / "scripts" / "bbcurl"), "-s", "--compressed", "--max-redirs", "0",
+           *([] if has_ua else ["-A", UA]), *cookie, "-o", str(body), "-D", str(hdr),
+           "-w", "%{http_code}", *curl]
+    p = subprocess.run(cmd, capture_output=True, text=True, env=os.environ)
+    status = (p.stdout.strip().splitlines() or ["000"])[-1][-3:]
+    data = body.read_bytes() if body.exists() else b""
+    head = hdr.read_text(errors="replace") if hdr.exists() else ""
+    ct = next((l.split(":", 1)[1].strip() for l in head.splitlines()
+               if l.lower().startswith("content-type:")), "")
+    loc = next((l.split(":", 1)[1].strip() for l in head.splitlines()
+                if l.lower().startswith("location:")), "")
+    snippet = re.sub(r"\s+", " ", data[:140].decode("utf-8", "replace"))
+    print(f"[{label}] {method} {status} {len(data)}B sha={hashlib.sha256(data).hexdigest()[:12]}"
+          f" ct={ct[:40]}" + (f" loc={loc[:120]}" if loc else "") + f" | {snippet}")
+    for line in p.stderr.splitlines():
+        if "SIGNAL" in line or "REFUS" in line or "OUT-OF-SCOPE" in line or "THROTTLED" in line \
+                or line.startswith("curl:"):
+            print("    " + line)
+    return 0 if status[:1] in "12345" and status != "000" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
