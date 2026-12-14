@@ -1,6 +1,7 @@
 ---
 name: api-recon
-description: "TRIGGER — you need the API and parameter surface of a web front end before hunting it: an SPA whose endpoints live in a JS bundle, a server-rendered app whose endpoints live in `<form action>`, or a host where `cbh vectors next` has nothing because nothing mapped the surface yet. Produces an endpoint/method/parameter inventory, frontend routes and UI trigger points. SKIP — api-security once the surface is mapped and you are attacking it; web2-recon for subdomain/host discovery (this skill starts once a host is chosen); hunt-source-leak for `.js.map`/`.env`/`.git` leakage specifically."
+description: "TRIGGER — you need the API and parameter surface of a web front end before hunting it: an SPA whose endpoints live in a JS bundle… SKIP — cases owned by api-security, web2-recon, hunt-source-leak go there."
+routing: "TRIGGER — you need the API and parameter surface of a web front end before hunting it: an SPA whose endpoints live in a JS bundle, a server-rendered app whose endpoints live in `<form action>`, or a host where `cbh vectors next` has nothing because nothing mapped the surface yet. Produces an endpoint/method/parameter inventory, frontend routes and UI trigger points. SKIP — api-security once the surface is mapped and you are attacking it; web2-recon for subdomain/host discovery (this skill starts once a host is chosen); hunt-source-leak for `.js.map`/`.env`/`.git` leakage specifically."
 sources: artex
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: hunt-xss
-description: "TRIGGER — user input is reflected or stored into an HTML response, especially in admin panels, payment/checkout flows, SSO/signin pages, or collaborative content (wikis/comments/markdown). SKIP — hunt-dom once the sink is purely client-side (DOM Clobbering, postMessage, Service Worker) with no server-side reflection/storage; hunt-cspt once the injection point is a JS fetch() path built from unencoded input rather than an HTML sink."
+description: "TRIGGER — user input is reflected or stored into an HTML response, especially in admin panels, payment/checkout flows, SSO/signin pages… SKIP — cases owned by hunt-dom, hunt-cspt go there."
+routing: "TRIGGER — user input is reflected or stored into an HTML response, especially in admin panels, payment/checkout flows, SSO/signin pages, or collaborative content (wikis/comments/markdown). SKIP — hunt-dom once the sink is purely client-side (DOM Clobbering, postMessage, Service Worker) with no server-side reflection/storage; hunt-cspt once the injection point is a JS fetch() path built from unencoded input rather than an HTML sink."
 sources: github, hackerone_public
 report_count: 174
 ---

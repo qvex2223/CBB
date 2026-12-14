@@ -18,7 +18,7 @@ second provider, which an in-process subagent cannot do, so the `Agent`
 tool itself was denied on the main thread. That provider is gone — the crew runs on this
 plan — and with it that half of the gate: `Agent` and `Task` now pass untouched.
 
-Since 2026-11-13 it also sizes the crew, because the brief does not. In the Activ hunt
+Since 2026-11-13 it also sizes the crew, because the brief does not. In the Brandb hunt
 the engagement's `profile.json` said `"hunt_agents": 3` and the session ran **7**
 concurrent lanes: lanes were spawned one per message, so nothing ever compared the
 number of live workers against the cap. Extra workers do not add requests — pacing is
@@ -242,6 +242,53 @@ def _batch_size(ev: dict) -> int:
     return 1
 
 
+ORCH_DOCTRINE = "docs/orchestrator.md"
+
+
+def _doctrine_read(tp: str) -> bool:
+    """True when the main thread has read docs/orchestrator.md since its last compaction.
+
+    The orchestrator's half of the doctrine left AGENTS.md on 2026-12-08 (AGENTS.md is
+    re-read on every worker call; those sections are the orchestrator's alone), so it is no
+    longer in the context by default, and a compaction summary does not carry a file that
+    was read. A Read of the file or any Bash command naming it counts. No transcript, or one
+    that cannot be read, counts as read: a gate that cannot see must not block a wave.
+    """
+    if not tp:
+        return True
+    try:
+        lines = Path(tp).read_text(errors="replace").splitlines()
+    except OSError:
+        return True
+    if not any(line.strip() for line in lines):
+        return True
+    for line in reversed(lines):
+        if '"compact_boundary"' in line:
+            try:
+                row = json.loads(line)
+            except Exception:  # noqa: BLE001
+                row = {}
+            if row.get("type") == "system" and row.get("subtype") == "compact_boundary":
+                return False
+        if "orchestrator.md" not in line or '"tool_use"' not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except Exception:  # noqa: BLE001
+            continue
+        if row.get("type") != "assistant":
+            continue
+        for b in (row.get("message") or {}).get("content") or []:
+            if not (isinstance(b, dict) and b.get("type") == "tool_use"):
+                continue
+            ti = b.get("input") or {}
+            if b.get("name") == "Read" and str(ti.get("file_path", "")).endswith(ORCH_DOCTRINE):
+                return True
+            if b.get("name") == "Bash" and ORCH_DOCTRINE in str(ti.get("command", "")):
+                return True
+    return False
+
+
 def _closed_leads(prompt: str, eng_dir: Path) -> list[tuple[str, str]]:
     """[(path, verdict)] for every funnel file the brief names that is already closed.
 
@@ -338,6 +385,19 @@ def gate_agent(ev: dict) -> int:
             return 0
     except Exception:  # noqa: BLE001
         return 0
+
+    if os.environ.get("CBH_ORCH_DOCTRINE_GATE", "").lower() not in ("off", "0", "false") \
+            and not _doctrine_read(str(ev.get("transcript_path") or "")):
+        _audit("deny-agent-doctrine-unread", ev)
+        return _deny(
+            "AGENT GATE: the orchestrator's half of the doctrine has not been read in this "
+            "context (never, or not since the last compaction). It left AGENTS.md on "
+            "2026-12-08 so that workers stop paying for it on every call; you still need it "
+            "to plan the wave — crew cap, refuter share, CONFIRM FIRST, parking, questions.\n"
+            f"    cat {ORCH_DOCTRINE}\n"
+            "then re-send this spawn. Override (audited): put `agent-gate: override <reason>` "
+            "in the prompt."
+        )
 
     try:
         from hunt_mode import engagement_dir  # type: ignore

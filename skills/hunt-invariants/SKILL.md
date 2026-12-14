@@ -1,6 +1,7 @@
 ---
 name: hunt-invariants
-description: "TRIGGER — the target moves money, quota, entitlement or workflow state, and the question is whether you can make something impossible happen: a negative balance, a double-applied refund, a discount larger than the cart, a revoked share that still opens, a cancelled order that transitions again. SKIP — the bug is object access rather than object state (hunt-idor); the bug is a class with payloads (use that hunt-* skill); you are still mapping surface (bb-methodology)."
+description: "TRIGGER — the target moves money, quota, entitlement or workflow state, and the question is whether you can make something impossible happen: a negative balance… SKIP — cases owned by hunt-idor, bb-methodology go there."
+routing: "TRIGGER — the target moves money, quota, entitlement or workflow state, and the question is whether you can make something impossible happen: a negative balance, a double-applied refund, a discount larger than the cart, a revoked share that still opens, a cancelled order that transitions again. SKIP — the bug is object access rather than object state (hunt-idor); the bug is a class with payloads (use that hunt-* skill); you are still mapping surface (bb-methodology)."
 sources: operator
 report_count: 0
 ---

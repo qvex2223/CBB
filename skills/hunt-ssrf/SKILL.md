@@ -1,6 +1,7 @@
 ---
 name: hunt-ssrf
-description: "TRIGGER — a parameter or feature makes a server-side outbound request from attacker-influenced input (URL fetch, webhook, PDF/screenshot generator, link-preview, import-from-URL), and the target runs on cloud infra (AWS/GCP/Azure) or an internal network with reachable admin/metadata services. SKIP — hunt-host-header once the SSRF is routed via the Host header specifically rather than a URL parameter; hunt-cspt once the 'traversal' is same-origin path manipulation in a JS fetch call rather than a genuine server-side request."
+description: "TRIGGER — a parameter or feature makes a server-side outbound request from attacker-influenced input (URL fetch, webhook, PDF/screenshot generator, link-preview, import-from-URL)… SKIP — cases owned by hunt-host-header, hunt-cspt go there."
+routing: "TRIGGER — a parameter or feature makes a server-side outbound request from attacker-influenced input (URL fetch, webhook, PDF/screenshot generator, link-preview, import-from-URL), and the target runs on cloud infra (AWS/GCP/Azure) or an internal network with reachable admin/metadata services. SKIP — hunt-host-header once the SSRF is routed via the Host header specifically rather than a URL parameter; hunt-cspt once the 'traversal' is same-origin path manipulation in a JS fetch call rather than a genuine server-side request."
 sources: github, hackerone_public, portswigger_research, binarysecurity_research
 report_count: 15
 ---
@@ -294,6 +295,16 @@ http://0/                   (resolves to 0.0.0.0)
 
 # DNS rebinding - register a domain that resolves to internal IP after first check
 # Use https://lock.cmpxchg8b.com/rebinder.html
+# Only a check-then-use pair is rebindable: the validator resolves, the fetcher resolves AGAIN
+# (no IP pinning). Needs OOB — confirm the programme allows it (interactsh forbidden on *.redprog.example).
+
+# ALLOWLIST (not blocklist): a trusted suffix behind a delimiter. A suffix/endsWith check on the
+# raw string passes; the fetcher's URL parser takes the host before the delimiter (ntfy web-push
+# endpoint allow list). Fire each against YOUR OOB host, not an internal one, first.
+https://OURS.tld#.trusted.tld/
+https://OURS.tld?.trusted.tld/
+https://OURS.tld\.trusted.tld/
+https://trusted.tld@OURS.tld/
 
 # Subdomain pointing to internal IP
 http://localtest.me/         (resolves to 127.0.0.1)

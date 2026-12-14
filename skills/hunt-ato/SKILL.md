@@ -1,6 +1,7 @@
 ---
 name: hunt-ato
-description: "TRIGGER — assessing account-takeover potential across a whole auth flow, or chaining 2+ primitives (cookie theft + password oracle + no step-up, lax redirect_uri, dangling-CNAME at redirect_uri) toward a Critical. SKIP — go straight to the single-path skill when only one primitive is in play: hunt-mfa-bypass (MFA-only), hunt-oauth (OAuth-only), hunt-saml (SAML-only), hunt-session (fixation/invalidation only) — use this skill when combining 2+ of those into a demonstrated takeover."
+description: "TRIGGER — assessing account-takeover potential across a whole auth flow, or chaining 2+ primitives (cookie theft + password oracle + no step-up, lax redirect_uri… SKIP — cases owned by hunt-mfa-bypass, hunt-oauth, hunt-saml, hunt-session go there."
+routing: "TRIGGER — assessing account-takeover potential across a whole auth flow, or chaining 2+ primitives (cookie theft + password oracle + no step-up, lax redirect_uri, dangling-CNAME at redirect_uri) toward a Critical. SKIP — go straight to the single-path skill when only one primitive is in play: hunt-mfa-bypass (MFA-only), hunt-oauth (OAuth-only), hunt-saml (SAML-only), hunt-session (fixation/invalidation only) — use this skill when combining 2+ of those into a demonstrated takeover."
 ---
 
 ## 13. ATO — ACCOUNT TAKEOVER TAXONOMY

@@ -1,6 +1,7 @@
 ---
 name: hunt-nodejs
-description: "TRIGGER — target fingerprints as Node.js/Express/Fastify/NestJS/Koa (`X-Powered-By: Express`, stack traces referencing `node_modules`). Covers prototype pollution to RCE, trust-proxy misconfig, child_process/eval injection, template-engine SSTI. SKIP — hunt-nextjs once the framework is specifically Next.js (more specific skill takes priority); hunt-ssti once an EJS/Pug/Handlebars injection is confirmed and the work is escalating the template engine rather than general Node hardening."
+description: "TRIGGER — target fingerprints as Node.js/Express/Fastify/NestJS/Koa (`X-Powered-By: Express`, stack traces referencing `node_modules`)… SKIP — cases owned by hunt-nextjs, hunt-ssti go there."
+routing: "TRIGGER — target fingerprints as Node.js/Express/Fastify/NestJS/Koa (`X-Powered-By: Express`, stack traces referencing `node_modules`). Covers prototype pollution to RCE, trust-proxy misconfig, child_process/eval injection, template-engine SSTI. SKIP — hunt-nextjs once the framework is specifically Next.js (more specific skill takes priority); hunt-ssti once an EJS/Pug/Handlebars injection is confirmed and the work is escalating the template engine rather than general Node hardening."
 sources: hackerone_public, snyk_research, portswigger_research
 report_count: 24
 ---

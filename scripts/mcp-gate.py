@@ -83,7 +83,7 @@ PLAYWRIGHT_SCRIPTERS = {"browser_run_code_unsafe", "browser_evaluate"}
 # current origin, which this hook does not have, and guessing an origin would either
 # invent an out-of-scope claim or wave a real one through.
 SCRIPT_URL_RE = re.compile(r"""https?://[^\s'"`)\\<>]+""")
-# A snippet that SENDS. Measured on Grok session 01a1ea8b (intigriti/1password, 2026-11-18):
+# A snippet that SENDS. Measured on Grok session 01a1ea8b (intigriti/pwmanager, 2026-11-18):
 # workers fired the target's API from inside the page and the extension service worker with
 # `fetch('/api/v3/auth/start')` and a client method `CTX.session.request({path: ...})` —
 # relative paths, so the URL branch above saw nothing and passed them. Two lanes reported

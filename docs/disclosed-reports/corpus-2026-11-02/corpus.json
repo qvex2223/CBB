@@ -329,7 +329,7 @@
   },
   {
    "id": "r-010",
-   "source_url": "https://labs.watchtowr.com/you-wont-hear-about-these-even-in-myths-a third-party vendor-jira-confluence-and-more-pre-auth-arbitrary-file-read-cve-2026-21589/",
+   "source_url": "https://labs.watchtowr.com/you-wont-hear-about-these-even-in-myths-atlassian-jira-confluence-and-more-pre-auth-arbitrary-file-read-cve-2026-21589/",
    "set": "research",
    "severity": "critical",
    "bounty": null,
@@ -339,7 +339,7 @@
     "secret-exposure",
     "filter-injection"
    ],
-   "first_signal": "The WAF rule a third-party vendor published as a workaround matched double colons, unusual for path traversal; grepping the code found escapeSlashes/unescapeSlashes in Router.java replacing / with :: and back.",
+   "first_signal": "The WAF rule Atlassian published as a workaround matched double colons, unusual for path traversal; grepping the code found escapeSlashes/unescapeSlashes in Router.java replacing / with :: and back.",
    "mechanic": "The web-resource Router un-escapes :: back to / after routing, so an attacker-supplied resourceName reaching the deprecated getResourceRelativeToWebResource sink carries a traversal that splitLastPathPart never neutralises, giving unauthenticated arbitrary file read inside the servlet context.",
    "chain": [
     "unauthenticated GET to a web-resource download route of a plugin whose resource location ends in a trailing slash",

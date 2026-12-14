@@ -1,6 +1,7 @@
 ---
 name: hunt-lfi
-description: "TRIGGER — a parameter or path controls which file/template the server reads or includes (`?page=`, `?template=`, `?file=`), or the app uses `include()`/`require()`/similar with user input. SKIP — hunt-file-upload once the traversal target is an uploaded file's stored path rather than a generic include parameter; hunt-rce once LFI is confirmed and the next step is escalating to code execution via log/session poisoning — log the escalation there."
+description: "TRIGGER — a parameter or path controls which file/template the server reads or includes (`?page=`, `?template=`, `?file=`)… SKIP — cases owned by hunt-file-upload, hunt-rce go there."
+routing: "TRIGGER — a parameter or path controls which file/template the server reads or includes (`?page=`, `?template=`, `?file=`), or the app uses `include()`/`require()`/similar with user input. SKIP — hunt-file-upload once the traversal target is an uploaded file's stored path rather than a generic include parameter; hunt-rce once LFI is confirmed and the next step is escalating to code execution via log/session poisoning — log the escalation there."
 sources: hackerone_public, synacktiv_research, portswigger_research
 report_count: 31
 ---

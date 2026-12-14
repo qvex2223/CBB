@@ -84,7 +84,7 @@ https://labs.snyk.io/resources/hijacking-oauth-flows-via-cookie-tossing/
 https://labs.watchtowr.com
 https://labs.watchtowr.com/death-by-a-thousand-papercuts-papercut-pre-auth-rce-chain-and-patch-bypasses-wt-2026-0141-0144-cve-2026-82077-cve-2026-82078-cve-2026-81578/
 https://labs.watchtowr.com/oh-look-the-foot-gun-went-off-again-citrix-netscaler-preauth-command-injection-cve-2026-88771/
-https://labs.watchtowr.com/you-wont-hear-about-these-even-in-myths-a third-party vendor-jira-confluence-and-more-pre-auth-arbitrary-file-read-cve-2026-21589/
+https://labs.watchtowr.com/you-wont-hear-about-these-even-in-myths-atlassian-jira-confluence-and-more-pre-auth-arbitrary-file-read-cve-2026-21589/
 https://lauritz blog (site and title only; slug lost to compaction)
 https://media.defcon.org/DEF%20CON%2032/DEF%20CON%2032%20presentations/DEF%20CON%2032%20-%20Paul%20Gerste%20-%20SQL%20Injection%20Isn%27t%20Dead%20Smuggling%20Queries%20at%20the%20Protocol%20Level.pdf
 https://mizu.re/post/dompurify-bypass-smil-animatetransform-safari

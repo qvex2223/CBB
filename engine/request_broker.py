@@ -42,6 +42,36 @@ NON_NETWORK_SCHEMES = frozenset({
 # at all, which the test below would read as local. Unwrap before classifying.
 _WRAPPER_PREFIXES = ("view-source:",)
 
+# Schemes whose URL carries a `//host[:port]` authority, so the scope gate can read a
+# HOST off them and the verdict is the host's, never the scheme's. Measured 2026-12-07:
+# `wss://<out-of-scope host>` walked past a default-deny gate that the `https://` form of
+# the same host failed, because only `http://`/`https://` were recognised as targets at
+# all. Everything curl can speak to a named host belongs here; a scheme that is neither
+# one of these nor a NON_NETWORK_SCHEME is default-denied by `unsupported_scheme`,
+# because the gate cannot say what host it would reach.
+NETWORK_SCHEMES = frozenset({
+    "http", "https", "ws", "wss",
+    "ftp", "ftps", "sftp", "scp",
+    "smtp", "smtps", "imap", "imaps", "pop3", "pop3s",
+    "ldap", "ldaps", "telnet", "tftp", "dict", "gopher", "gophers",
+    "rtsp", "rtmp", "mqtt", "smb", "smbs",
+    "socks4", "socks4a", "socks5", "socks5h",
+})
+
+
+def unsupported_scheme(url: str) -> str:
+    """The scheme of a URL the scope gate cannot classify, or "" when it can.
+
+    "" means either a known network scheme (host-gated as usual), a non-network
+    browser-control scheme (`about:`, `data:`, `file://` — sends nothing), or no scheme
+    at all (a bare `host/path`, which the host rules already handle). Anything else is
+    returned so the caller can default-deny it.
+    """
+    scheme = url_scheme(unwrap_url(url))
+    if not scheme or scheme in NON_NETWORK_SCHEMES or scheme in NETWORK_SCHEMES:
+        return ""
+    return scheme
+
 
 def url_scheme(url: str) -> str:
     """The scheme of a URL, or "" when it carries none. `host:port` is not a scheme."""
@@ -103,6 +133,14 @@ class RequestBroker:
     def validate(self, urls: Iterable[str], pins: Optional[Dict[str, str]] = None) -> list[dict]:
         urls = [u for u in urls if u]
         remote = [u for u in urls if not is_local_url(u)]
+        # Default-deny a scheme the gate cannot read a host off: it could reach anything,
+        # and "the gate did not understand it" must never read as "allowed".
+        for url in remote:
+            bad = unsupported_scheme(url)
+            if bad:
+                raise RequestBlocked(
+                    f"UNSUPPORTED-SCHEME {url}: `{bad}:` is not a scheme this gate can "
+                    "read a host off, so it cannot be scope-checked (default deny)")
         if self.scope is None:
             if remote and not self.allow_ungated:
                 raise RequestBlocked("no authoritative scope is available for remote request(s)")

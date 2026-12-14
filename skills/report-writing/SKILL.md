@@ -1,6 +1,7 @@
 ---
 name: report-writing
-description: "TRIGGER — after a finding has passed validation (triage-validation) and before submitting to H1/Bugcrowd/Intigriti/Immunefi. SKIP — triage-validation if the finding hasn't been through the 7-Question Gate yet (do that first); bugcrowd-reporting for Bugcrowd-specific VRT/severity-override tactics layered on top of this skill's platform-agnostic body."
+description: "TRIGGER — after a finding has passed validation (triage-validation) and before submitting to H1/Bugcrowd/Intigriti/Immunefi. SKIP — cases owned by triage-validation, bugcrowd-reporting go there."
+routing: "TRIGGER — after a finding has passed validation (triage-validation) and before submitting to H1/Bugcrowd/Intigriti/Immunefi. SKIP — triage-validation if the finding hasn't been through the 7-Question Gate yet (do that first); bugcrowd-reporting for Bugcrowd-specific VRT/severity-override tactics layered on top of this skill's platform-agnostic body."
 ---
 
 # REPORT WRITING

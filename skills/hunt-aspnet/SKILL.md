@@ -1,6 +1,7 @@
 ---
 name: hunt-aspnet
-description: "TRIGGER — target fingerprints as ASP.NET Webforms/WCF (`.aspx`/`.asmx`/`.svc` paths, `X-AspNet-Version` or `X-Powered-By: ASP.NET` headers, a `__VIEWSTATE` field present). Covers ViewState deserialization, machineKey recovery, request-validator bypass, trace.axd/elmah.axd disclosure, customErrors stack-trace leaks. SKIP — hunt-sharepoint once SharePoint-specific headers/paths (`_layouts/15/`, `SPRequestGuid`) confirm a SharePoint farm rather than bare Webforms; hunt-deserialization for non-ViewState .NET BinaryFormatter gadget chains."
+description: "TRIGGER — target fingerprints as ASP.NET Webforms/WCF (`.aspx`/`.asmx`/`.svc` paths, `X-AspNet-Version` or `X-Powered-By: ASP.NET` headers, a `__VIEWSTATE` field present)… SKIP — cases owned by hunt-sharepoint, hunt-deserialization go there."
+routing: "TRIGGER — target fingerprints as ASP.NET Webforms/WCF (`.aspx`/`.asmx`/`.svc` paths, `X-AspNet-Version` or `X-Powered-By: ASP.NET` headers, a `__VIEWSTATE` field present). Covers ViewState deserialization, machineKey recovery, request-validator bypass, trace.axd/elmah.axd disclosure, customErrors stack-trace leaks. SKIP — hunt-sharepoint once SharePoint-specific headers/paths (`_layouts/15/`, `SPRequestGuid`) confirm a SharePoint farm rather than bare Webforms; hunt-deserialization for non-ViewState .NET BinaryFormatter gadget chains."
 sources: github, authorized-engagement
 report_count: 1
 ---

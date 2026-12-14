@@ -1,6 +1,7 @@
 ---
 name: web2-recon
-description: "TRIGGER — starting recon on a new web2 target, or asked about asset discovery/subdomain enum/attack-surface mapping. SKIP — hunt-source-leak for source-map/`.env`/`.git`/webpack-chunk leakage specifically (run alongside, not instead); bb-local-toolkit for the exact local binary path of a tool named here."
+description: "TRIGGER — starting recon on a new web2 target, or asked about asset discovery/subdomain enum/attack-surface mapping. SKIP — cases owned by hunt-source-leak, bb-local-toolkit go there."
+routing: "TRIGGER — starting recon on a new web2 target, or asked about asset discovery/subdomain enum/attack-surface mapping. SKIP — hunt-source-leak for source-map/`.env`/`.git`/webpack-chunk leakage specifically (run alongside, not instead); bb-local-toolkit for the exact local binary path of a tool named here."
 ---
 
 # WEB2 RECON PIPELINE

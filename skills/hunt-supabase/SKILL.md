@@ -1,6 +1,7 @@
 ---
 name: hunt-supabase
-description: "TRIGGER — target's requests hit `<ref>.supabase.co/rest/v1/`, `/rest/v1/rpc/`, `/storage/v1`, `/graphql/v1`, `/auth/v1`, or `wss://<ref>.supabase.co/realtime/v1`; client bundle contains a Supabase `anon` key. Covers Row Level Security (RLS) gaps, unsafe `SECURITY DEFINER` RPCs, leaked `service_role` keys, lax Storage policies, and Edge Functions trusting headers without binding to issuer/audience/tenant. SKIP — hunt-firebase/hunt-auth0 for other BaaS/IdP stacks; hunt-graphql for the general GraphQL class once the bug isn't RLS-specific (pg_graphql inherits RLS, so most Supabase GraphQL bugs ARE RLS bugs — check here first)."
+description: "TRIGGER — target's requests hit `<ref>.supabase.co/rest/v1/`, `/rest/v1/rpc/`, `/storage/v1`, `/graphql/v1`, `/auth/v1`, or `wss://<ref>.supabase.co/realtime/v1`… SKIP — cases owned by hunt-firebase, hunt-auth0, hunt-graphql go there."
+routing: "TRIGGER — target's requests hit `<ref>.supabase.co/rest/v1/`, `/rest/v1/rpc/`, `/storage/v1`, `/graphql/v1`, `/auth/v1`, or `wss://<ref>.supabase.co/realtime/v1`; client bundle contains a Supabase `anon` key. Covers Row Level Security (RLS) gaps, unsafe `SECURITY DEFINER` RPCs, leaked `service_role` keys, lax Storage policies, and Edge Functions trusting headers without binding to issuer/audience/tenant. SKIP — hunt-firebase/hunt-auth0 for other BaaS/IdP stacks; hunt-graphql for the general GraphQL class once the bug isn't RLS-specific (pg_graphql inherits RLS, so most Supabase GraphQL bugs ARE RLS bugs — check here first)."
 sources: "ported from usestrix/strix (Apache-2.0), strix/skills/technologies/supabase.md — adapted for BugHunter"
 report_count: 0
 ---

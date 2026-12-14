@@ -93,7 +93,7 @@ Specifics worth knowing:
 - When comparing two renders, a length-plus-content-signature equality beats hunting named
   fields through escaped JSON — the fields come back `null` while the equality still holds.
 - An antibot interstitial self-solves on the first navigation ON SOME HOSTS ONLY — see 'Which engine solves the challenge' below: the first `goto` gets the
-  `498` and mints `x_wbaas_token`, the next one gets `200`. Budget two navigations per arm.
+  `498` and mints `x_cdnaas_token`, the next one gets `200`. Budget two navigations per arm.
 - A captured request replayed through `caido_edit_request` outlives the lane, so for pure
   HTTP arms the replay is often cheaper than a second browser run.
 
@@ -114,7 +114,7 @@ carry it between hosts.
 
 Two more facts about the in-page `fetch` channel, both measured twice:
 
-- `credentials: 'same-origin'` is load-bearing. `credentials: 'omit'` strips `x_wbaas_token` and every
+- `credentials: 'same-origin'` is load-bearing. `credentials: 'omit'` strips `x_cdnaas_token` and every
   fetch reads `498`, which is as blind as `bbcurl`. Two lanes each wasted a run on this.
 - A minted challenge cookie does not always admit an XHR on the host that minted it: on `tingli` a
   navigation to `/` returned 85,659 B while `fetch('/')` from the booted page was still `498`. On

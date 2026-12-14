@@ -1,6 +1,7 @@
 ---
 name: hunt-idor
-description: "TRIGGER — an endpoint takes a user-controllable identifier (numeric ID, UUID, filename, order/invoice number) in a URL, body, or header and returns or modifies data scoped to a user or tenant. SKIP — hunt-graphql once the identifier is a GraphQL global ID / `node()` argument; hunt-business-logic once access is technically authorized but the *logic* (price, quantity, workflow state) is what's actually broken, not the object reference."
+description: "TRIGGER — an endpoint takes a user-controllable identifier (numeric ID, UUID, filename, order/invoice number) in a URL, body… SKIP — cases owned by hunt-graphql, hunt-business-logic go there."
+routing: "TRIGGER — an endpoint takes a user-controllable identifier (numeric ID, UUID, filename, order/invoice number) in a URL, body, or header and returns or modifies data scoped to a user or tenant. SKIP — hunt-graphql once the identifier is a GraphQL global ID / `node()` argument; hunt-business-logic once access is technically authorized but the *logic* (price, quantity, workflow state) is what's actually broken, not the object reference."
 sources: github, hackerone_public
 report_count: 26
 ---
@@ -380,6 +381,20 @@ is rather than at the open-redirect band.
 which object the server reads; `hunt-cspt` when the value lands in a same-origin fetch path.
 
 ---
+
+## Where the check lives vs where the object is used
+
+Two shapes that a per-route IDOR sweep misses, because the id itself is legitimately yours:
+
+- **Object-type confusion.** An id of one TYPE you own on a sibling type's route: a view id on the
+  table route, a folder id on the file route, a draft id on the published route, a comment id on the
+  post route (Budibase GHSA-p5gp-4j5q-985c). The authorization lookup resolves the id as type A;
+  the handler then acts on it as type B, whose own check never ran.
+- **List vs export.** The list route applies the data-scope (department, tenant, owner) and the
+  status filter (deleted, draft, unsubscribed, disabled); the export / download / archive / print /
+  report / iCal route builds its own query without one of them (ELADMIN `/api/users/download`,
+  Listmonk). Send the SAME filter to both and compare row COUNT and ids — never the contents of a
+  foreign row.
 
 ## Gate 0 Validation
 

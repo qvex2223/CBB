@@ -272,8 +272,9 @@ def brief(name: str = "") -> str:
         f"  browser       {p['browser']}",
     ]
     lines += [f"  · {n}" for n in p["notes"]]
-    lines.append("Everything else is in root AGENTS.md: it is the doctrine, and the safety "
-                 "floor there binds you.")
+    lines.append("Everything else is in root AGENTS.md and docs/orchestrator.md (the "
+                 "orchestrator's half: read it now, and again after every compaction): they are "
+                 "the doctrine, and the safety floor in AGENTS.md binds you.")
     return "\n".join(lines) + "\n"
 
 

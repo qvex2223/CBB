@@ -71,6 +71,16 @@ CATALOG: Dict[str, Dict] = {
                               "hint": "feed a record minted by one auth flow to the verifier of "
                                       "another (state -> magic-link, invite/reset -> the other "
                                       "verifier); one store, two purposes, no type column"},
+    # SSO/OIDC invariants (operator intake 2026-12-01: PORTA, Forgejo GHSA-99gf-43gm-6rwh,
+    # RabbitMQ GHSA-cfvg-5q96-8mhm). The broker/IdP/relying party breaks a rule that must
+    # hold whatever the flow: an unverified address comes back `email_verified: true`, an
+    # anonymous token proxy adds the confidential client's secret, an auth decision outlives
+    # the token's `exp`. Same band as token-purpose: the yield is a session we should not have.
+    "identity-claim":        {"impact": 90, "skill": "hunt-oauth",
+                              "hint": "hold the IdP to its invariants: unverified email never "
+                                      "becomes email_verified/linked; an anonymous token proxy "
+                                      "never adds client_secret; no auth decision outlives exp "
+                                      "or a revocation; iss/aud/azp bind to THIS client"},
     "redirect-param":        {"impact": 82, "skill": "hunt-idor",
                               "hint": "census parameters that appear ONLY in a Location header, "
                                       "then re-send them on the route the redirect pointed at; "
@@ -346,6 +356,81 @@ CLASS_MUTATIONS["file-upload"] = CLASS_MUTATIONS["file-upload"] + [
     "image check without extension check (polyglot), archive entry filenames kept on extract",
 ]
 
+# --- operator intake 2026-12-01: invariants and check-vs-use divergence ------------------
+# Only the arms that were missing from the matrix. Already present and NOT repeated here:
+# argument injection (`rce`), IPv4-mapped IPv6 (`ssrf`), double encoding (generic),
+# X-Forwarded-Host (generic). Deliberately absent: a duplicated Content-Length (request
+# smuggling reaches other users' requests) and limit/connection exhaustion (availability) —
+# both are `**Park:** availability`, never a mutation.
+CLASS_MUTATIONS["identity-claim"] = [
+    "census the identity chain first: IdP / broker (Keycloak, Dex, Authentik, Auth0, own SSO) / "
+    "relying party; read /.well-known/openid-configuration, the userinfo and token responses of "
+    "your OWN login, and decode every id_token/access_token you are handed",
+    "unverified email -> verified claim: register (or change to) an address you control but do "
+    "NOT confirm, log in through the broker/social link, read `email_verified` in the id_token "
+    "and userinfo — `true`, or an account linked by that address, breaks the invariant",
+    "anonymous token proxy / BFF (`/api/token`, `/oauth/proxy`, `/auth/refresh` on the app "
+    "origin): call it with NO session — does the response carry a token minted with the "
+    "confidential client's secret (client_credentials, or a refresh it should not hold)?",
+    "auth decision outlives the token: take an expired / logged-out / revoked token of your OWN "
+    "and replay it on each resource server; a cached allow (gateway, plugin, management API) "
+    "answering after `exp` or after logout is the finding",
+    "claim binding: an id_token or access_token minted for client A presented to client B / "
+    "another realm or tenant — iss, aud, azp checked? `sub` vs `email` as the join key?",
+    "login-time vs use-time claims: change email/role/org on the IdP side, then call the "
+    "relying party with the OLD session — is the cached claim still authorising?",
+]
+CLASS_MUTATIONS["sibling-interface"] = CLASS_MUTATIONS["sibling-interface"] + [
+    # ELADMIN (data-scope bypass via /api/users/download), Listmonk: the list route applies the
+    # data-scope / status filter, the export route builds its own query without it.
+    "list vs export/download/archive/print/report/feed/ical: the SAME filter on both — does the "
+    "export honour the data-scope (department/tenant) and the status filter (deleted, draft, "
+    "unsubscribed, disabled)? compare row COUNT and ids, never contents of foreign rows",
+]
+CLASS_MUTATIONS["idor"] = CLASS_MUTATIONS["idor"] + [
+    # Budibase GHSA-p5gp-4j5q-985c: a view id accepted on the table route.
+    "object-type confusion: an id of one TYPE you own on a sibling type's route (view id -> table "
+    "route, folder -> file, draft -> published, comment -> post) — the check resolves the id as "
+    "type A, the handler acts on type B",
+]
+CLASS_MUTATIONS["parser-differential"] = CLASS_MUTATIONS["parser-differential"] + [
+    "duplicated header, the one that is safe to send: TWO Content-Type headers (the WAF/validator "
+    "reads one, the framework the other) — never a duplicated Content-Length (smuggling)",
+    "'local only' gates: Host: localhost / 127.0.0.1 / [::1] and Host vs X-Forwarded-Host "
+    "disagreeing on a route that trusts the request host for an allow decision or a link",
+]
+CLASS_MUTATIONS["filter-injection"] = CLASS_MUTATIONS["filter-injection"] + [
+    # Budibase GHSA-x4w8-596q-fmh7: the predicate merged through a plain object erased to {}.
+    "prototype key AS the filter: {\"__proto__\":{...}} / {\"constructor\":{\"prototype\":{}}} / "
+    "where[__proto__][x]= on a list/search filter, unauthenticated first — a predicate merged "
+    "through an object can erase to {} and match every row. Oracle = row COUNT against your own "
+    "count; stop at the first foreign row (`other-user-data`)",
+]
+CLASS_MUTATIONS["ssrf"] = CLASS_MUTATIONS["ssrf"] + [
+    # ntfy (web-push endpoint allow list): a suffix check on the raw string.
+    "allowlist suffix behind a delimiter: https://OURS#.trusted.tld, https://OURS?.trusted.tld, "
+    "https://OURS\\.trusted.tld, https://trusted.tld@OURS — the validator reads a suffix of the "
+    "string, the fetcher's parser reads the host",
+    "check-then-use: the validator resolves the name, the fetcher resolves it again — a TTL-0 "
+    "name answering public first and internal second, ONLY where the programme permits OOB "
+    "(interactsh is forbidden on *.redprog.example); a validator that never resolves at all takes the "
+    "literal forms instead ([::ffff:127.0.0.1], [::1], 0x7f.1)",
+]
+CLASS_MUTATIONS["cache-poison"] = CLASS_MUTATIONS["cache-poison"] + [
+    "GraphQL as GET for deception: the authenticated query as ?query= with a path delimiter and "
+    "a static-looking suffix (/graphql;x.css, /graphql/..;/x.js, /graphql%3bx.css) — read it "
+    "back from a SECOND, credential-less client; your own data only",
+]
+CLASS_MUTATIONS["auth-bypass"] = CLASS_MUTATIONS["auth-bypass"] + [
+    # OpenFGA GHSA-637h-v79h-mvqf: a check that hit its deadline answered allow and the
+    # decision was cached. ONE request at a time — exhaustion is availability, not a mutation.
+    "deadline fail-open: ONE legal but expensive authorization check on your own objects (deep "
+    "relation/group nesting, many-tuple check, wide filter) near the server's timeout — does a "
+    "timed-out branch answer allow, and does the cheap request right after inherit that "
+    "decision? sequential only, never parallel, never resource exhaustion",
+]
+
+
 # ---------------------------------------------------------------------------
 # consumers — "what turns this primitive into impact?". Disclosed crit/high
 # reports are compositions; the Low gets closed as hygiene because nobody asked
@@ -367,6 +452,9 @@ CONSUMERS: Dict[str, List[str]] = {
     "host-header": ["password-reset link poisoning -> ATO", "cache poisoning of canonical/redirect"],
     "file-upload": ["served from app origin as HTML -> stored XSS", "server-side parser (ExifTool/XML/archive) -> RCE/XXE"],
     "idor": ["PUT/DELETE on the same id", "id from public share URL / denial body into destructive call"],
+    "identity-claim": ["account linked/created for an address we do not control -> ATO on the "
+                       "relying party (read /me back)", "token for the confidential client from "
+                       "an anonymous call -> its scopes", "access that survives logout/revocation"],
     "token-purpose": ["a session for an account we do not own -> ATO (read /me back to prove it)",
                       "a fresh emailVerified account created for an address we do not control",
                       "the second factor skipped, because the other flow never asked for one"],
@@ -476,7 +564,7 @@ HINT_CLASSES: Dict[str, List[str]] = {
     "declared-public":        ["missing_authorization"],
     # `token-purpose` rides the oauth hint deliberately and nothing broader: the bug needs a
     # second token flow to exist, and an oauth-hinted operation is where one is.
-    "oauth":                  ["auth-bypass", "open-redirect", "token-purpose"],
+    "oauth":                  ["auth-bypass", "open-redirect", "token-purpose", "identity-claim"],
     "graphql":                ["graphql"],
 }
 

@@ -1,6 +1,7 @@
 ---
 name: hunt-api-misconfig
-description: "TRIGGER — an API response includes fields beyond what the request should expose (mass assignment candidate); a JWT appears in a header/cookie (decode at jwt.io — check alg=none, weak HMAC, kid path traversal, JWK injection); a JSON merge / Object.assign / lodash _.merge takes attacker-controlled keys (prototype-pollution candidate via __proto__); verb-tampering suspected (GET bypassing a POST-only CSRF-protected endpoint, TRACE enabled). SKIP — hunt-cors for Access-Control-*/CORS header issues (owned there, not here); hunt-graphql for GraphQL-specific IDOR/authz; hunt-idor for a plain object-reference bug with no JSON-merge, JWT, or verb-tampering component."
+description: "TRIGGER — an API response includes fields beyond what the request should expose (mass assignment candidate)… SKIP — cases owned by hunt-cors, hunt-graphql, hunt-idor go there."
+routing: "TRIGGER — an API response includes fields beyond what the request should expose (mass assignment candidate); a JWT appears in a header/cookie (decode at jwt.io — check alg=none, weak HMAC, kid path traversal, JWK injection); a JSON merge / Object.assign / lodash _.merge takes attacker-controlled keys (prototype-pollution candidate via __proto__); verb-tampering suspected (GET bypassing a POST-only CSRF-protected endpoint, TRACE enabled). SKIP — hunt-cors for Access-Control-*/CORS header issues (owned there, not here); hunt-graphql for GraphQL-specific IDOR/authz; hunt-idor for a plain object-reference bug with no JSON-merge, JWT, or verb-tampering component."
 ---
 
 ## 12. API SECURITY MISCONFIGURATION
@@ -32,6 +33,14 @@ token = jwt.encode({"sub": "admin", "role": "admin"}, pub_key, algorithm="HS256"
 {"constructor": {"prototype": {"admin": true}}}
 // URL: ?__proto__[isAdmin]=true&__proto__[role]=superadmin
 ```
+
+**Filter erasure (read/write scope, not privilege).** The same keys sent AS the query filter of a
+list/search/bulk endpoint — `{"filter": {"__proto__": {...}}}`, `{"constructor": {"prototype": {}}}`,
+`where[__proto__][x]=1` — can make a predicate merged through a plain object collapse to `{}`, which
+matches every row (Budibase GHSA-x4w8-596q-fmh7, unauthenticated). Try it unauthenticated first, then
+on your own session. **Oracle = the row COUNT** against your own known count; stop at the first
+foreign row and prove with the count and ids only (`other-user-data`). On a write/bulk-update route,
+never fire it — a predicate that erased on read will erase on write.
 
 ### CORS Exploitation
 ```bash
@@ -154,7 +163,7 @@ Tools: `kiterunner` natively eats OpenAPI; `sj` (Swagger Jacker), `apidetector`,
 ### Disclosed cases
 
 - **CVE-2018-25031** — Swagger UI ≤ 4.1.2 spec-injection via URL parameter; affects org.webjars:swagger-ui broadly (embedded in Swashbuckle and NSwag bundles).
-- **Swagger UI DOM XSS (3.14.1 → 3.38.0)** — outdated bundled DOMPurify + remote-spec-load → arbitrary JS in victim browser ([Vidoc Security Lab writeup](https://blog.vidocsecurity.com/blog/hacking-swagger-ui-from-xss-to-account-takeovers), [PortSwigger Daily Swig](https://portswigger.net/daily-swig/widespread-swagger-ui-library-vulnerability-leads-to-dom-xss-attacks)). Reported live on PayPal, a third-party vendor, Microsoft, GitLab, Yahoo.
+- **Swagger UI DOM XSS (3.14.1 → 3.38.0)** — outdated bundled DOMPurify + remote-spec-load → arbitrary JS in victim browser ([Vidoc Security Lab writeup](https://blog.vidocsecurity.com/blog/hacking-swagger-ui-from-xss-to-account-takeovers), [PortSwigger Daily Swig](https://portswigger.net/daily-swig/widespread-swagger-ui-library-vulnerability-leads-to-dom-xss-attacks)). Reported live on PayPal, Atlassian, Microsoft, GitLab, Yahoo.
 - **HackerOne #3124103** — U.S. Department of Defense, Swagger UI Injection (May 2025).
 - **HackerOne #2534300** — Ionity GmbH, HTML injection in Swagger UI.
 - **HackerOne #1656650** — Reflected XSS via Swagger UI `url=` parameter.

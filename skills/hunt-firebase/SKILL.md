@@ -1,6 +1,7 @@
 ---
 name: hunt-firebase
-description: "TRIGGER — target's client bundle initializes `firebase.apps`/`firebaseConfig` (apiKey, authDomain, projectId), or requests hit `firestore.googleapis.com`, `<project>.firebaseio.com`, or `storage.googleapis.com/storage/v1/b/`. Covers Firestore/Realtime Database security-rule bypass, Cloud Storage exposure, Cloud Functions trusting client input over `context.auth`, and ID-token/App-Check confusion. SKIP — hunt-supabase/hunt-auth0 for other BaaS/IdP stacks; hunt-api-misconfig once the bug is a generic JWT/mass-assignment issue with no Firebase-rules component."
+description: "TRIGGER — target's client bundle initializes `firebase.apps`/`firebaseConfig` (apiKey, authDomain, projectId), or requests hit `firestore.googleapis.com`… SKIP — cases owned by hunt-supabase, hunt-auth0, hunt-api-misconfig go there."
+routing: "TRIGGER — target's client bundle initializes `firebase.apps`/`firebaseConfig` (apiKey, authDomain, projectId), or requests hit `firestore.googleapis.com`, `<project>.firebaseio.com`, or `storage.googleapis.com/storage/v1/b/`. Covers Firestore/Realtime Database security-rule bypass, Cloud Storage exposure, Cloud Functions trusting client input over `context.auth`, and ID-token/App-Check confusion. SKIP — hunt-supabase/hunt-auth0 for other BaaS/IdP stacks; hunt-api-misconfig once the bug is a generic JWT/mass-assignment issue with no Firebase-rules component."
 sources: "ported from usestrix/strix (Apache-2.0), strix/skills/technologies/firebase_firestore.md — adapted for BugHunter"
 report_count: 0
 ---

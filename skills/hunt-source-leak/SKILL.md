@@ -1,6 +1,7 @@
 ---
 name: hunt-source-leak
-description: "TRIGGER — start of every recon session, before deep manual testing: check for `.js.map`, `/swagger.json`/`/openapi.json`, `.env`/`.git`, webpack chunks, `robots.txt`/`security.txt`, `asset-manifest.json`. Also whenever a secret is `hardcoded` in a client-reachable artifact — an API key, access token, `credential`, connection string or `webhook` URL read out of a public JS `bundle`, chunk or config. SKIP — web2-recon for the broader subdomain/URL-discovery pipeline this feeds into; hunt-api-misconfig once a leaked route/secret is being exploited rather than just discovered."
+description: "TRIGGER — start of every recon session, before deep manual testing: check for `.js.map`, `/swagger.json`/`/openapi.json`, `.env`/`.git`, webpack chunks… SKIP — cases owned by web2-recon, hunt-api-misconfig go there."
+routing: "TRIGGER — start of every recon session, before deep manual testing: check for `.js.map`, `/swagger.json`/`/openapi.json`, `.env`/`.git`, webpack chunks, `robots.txt`/`security.txt`, `asset-manifest.json`. Also whenever a secret is `hardcoded` in a client-reachable artifact — an API key, access token, `credential`, connection string or `webhook` URL read out of a public JS `bundle`, chunk or config. SKIP — web2-recon for the broader subdomain/URL-discovery pipeline this feeds into; hunt-api-misconfig once a leaked route/secret is being exploited rather than just discovered."
 sources: hackerone_public, offensive_research
 report_count: 31
 ---

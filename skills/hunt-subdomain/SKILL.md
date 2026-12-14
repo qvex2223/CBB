@@ -1,6 +1,7 @@
 ---
 name: hunt-subdomain
-description: "TRIGGER — recon turns up a CNAME pointing at a cloud/SaaS provider (Azure, Zendesk, Vercel, Fastly, S3) with no live resource behind it, or an OAuth `redirect_uri` points at a dangling subdomain. SKIP — hunt-tls-network for DNS/cert misconfig with no dangling-CNAME/provider-fingerprint takeover angle; hunt-ato once a takeover is confirmed and being chained into email-interception/password-reset ATO."
+description: "TRIGGER — recon turns up a CNAME pointing at a cloud/SaaS provider (Azure, Zendesk, Vercel, Fastly, S3) with no live resource behind it… SKIP — cases owned by hunt-tls-network, hunt-ato go there."
+routing: "TRIGGER — recon turns up a CNAME pointing at a cloud/SaaS provider (Azure, Zendesk, Vercel, Fastly, S3) with no live resource behind it, or an OAuth `redirect_uri` points at a dangling subdomain. SKIP — hunt-tls-network for DNS/cert misconfig with no dangling-CNAME/provider-fingerprint takeover angle; hunt-ato once a takeover is confirmed and being chained into email-interception/password-reset ATO."
 sources: github, hackerone_public, binarysecurity_research, can-i-take-over-xyz_research
 report_count: 3
 ---

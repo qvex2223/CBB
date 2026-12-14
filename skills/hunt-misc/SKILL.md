@@ -1,6 +1,7 @@
 ---
 name: hunt-misc
-description: "TRIGGER — a finding doesn't cleanly fit any other hunt-* class (miscellaneous disclosed-report patterns with no dedicated skill). SKIP — check whether a dedicated hunt-* skill name already matches the observed bug class first; load this only as a fallback after that check comes up empty."
+description: "TRIGGER — a finding doesn't cleanly fit any other hunt-* class (miscellaneous disclosed-report patterns with no dedicated skill). SKIP — check whether a dedicated hunt-* skill name already matches the observed bug class first."
+routing: "TRIGGER — a finding doesn't cleanly fit any other hunt-* class (miscellaneous disclosed-report patterns with no dedicated skill). SKIP — check whether a dedicated hunt-* skill name already matches the observed bug class first; load this only as a fallback after that check comes up empty."
 sources: github, hackerone_public
 report_count: 225
 ---

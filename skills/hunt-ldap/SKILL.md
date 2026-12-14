@@ -1,6 +1,7 @@
 ---
 name: hunt-ldap
-description: "TRIGGER — target authenticates against LDAP/Active Directory (corporate SSO with a directory backend), exposes an address-book/people-search API, or an XML data store queried with XPath. SKIP — hunt-sqli/hunt-nosqli once the backend is confirmed relational/NoSQL rather than a directory service; hunt-ntlm-info for the anonymous NTLM Type-2 AD-topology leak specifically (different primitive, same AD context)."
+description: "TRIGGER — target authenticates against LDAP/Active Directory (corporate SSO with a directory backend), exposes an address-book/people-search API… SKIP — cases owned by hunt-sqli, hunt-nosqli, hunt-ntlm-info go there."
+routing: "TRIGGER — target authenticates against LDAP/Active Directory (corporate SSO with a directory backend), exposes an address-book/people-search API, or an XML data store queried with XPath. SKIP — hunt-sqli/hunt-nosqli once the backend is confirmed relational/NoSQL rather than a directory service; hunt-ntlm-info for the anonymous NTLM Type-2 AD-topology leak specifically (different primitive, same AD context)."
 sources: hackerone_public, owasp, portswigger
 report_count: 0
 ---

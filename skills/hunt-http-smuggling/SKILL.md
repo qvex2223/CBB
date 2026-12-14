@@ -1,6 +1,7 @@
 ---
 name: hunt-http-smuggling
-description: "TRIGGER — target sits behind a CDN/reverse-proxy plus origin stack (load balancer, WAF) where front-end and back-end might disagree on Content-Length vs Transfer-Encoding; Burp HTTP Request Smuggler / smuggler.py is viable. SKIP — hunt-cache-poison once smuggling is confirmed and being chained specifically into cached-response poisoning — log that chain step there; hunt-host-header for Host-based routing/cache issues with no CL/TE desync involved."
+description: "TRIGGER — target sits behind a CDN/reverse-proxy plus origin stack (load balancer, WAF) where front-end and back-end might disagree on Content-Length vs Transfer-Encoding… SKIP — cases owned by hunt-cache-poison, hunt-host-header go there."
+routing: "TRIGGER — target sits behind a CDN/reverse-proxy plus origin stack (load balancer, WAF) where front-end and back-end might disagree on Content-Length vs Transfer-Encoding; Burp HTTP Request Smuggler / smuggler.py is viable. SKIP — hunt-cache-poison once smuggling is confirmed and being chained specifically into cached-response poisoning — log that chain step there; hunt-host-header for Host-based routing/cache issues with no CL/TE desync involved."
 ---
 
 ## 17. HTTP REQUEST SMUGGLING

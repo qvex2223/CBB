@@ -1,6 +1,7 @@
 ---
 name: evidence-hygiene
-description: "TRIGGER — before capturing any PoC screenshot or video; before attaching a HAR file; whenever evidence will contain session cookies, auth tokens, or another user's PII. SKIP — report-writing/bugcrowd-reporting for how to write the report body itself — this skill only covers capture and redaction of the evidence attached to it."
+description: "TRIGGER — before capturing any PoC screenshot or video; before attaching a HAR file; whenever evidence will contain session cookies, auth tokens, or another user's PII. SKIP — cases owned by report-writing, bugcrowd-reporting go there."
+routing: "TRIGGER — before capturing any PoC screenshot or video; before attaching a HAR file; whenever evidence will contain session cookies, auth tokens, or another user's PII. SKIP — report-writing/bugcrowd-reporting for how to write the report body itself — this skill only covers capture and redaction of the evidence attached to it."
 ---
 
 # EVIDENCE HYGIENE — PoC Capture & Redaction Discipline

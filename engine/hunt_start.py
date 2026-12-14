@@ -41,7 +41,8 @@ CLIENT MAPPING ({client}) — the orders below are written in Claude Code terms:
   agent-gate do not deny this client.
 - "cap 3" and the in-process cap: Claude Code plumbing, because its subagents share one
   context window. Your own subagents do not, so `cbh crew` gives you 6.
-- Follow "How a client without the hooks hunts here" in the root AGENTS.md: lanes are
+- Read docs/orchestrator.md (the orchestrator's half of the doctrine) before the first
+  wave. Lanes are
   leads taken to proof, code
   sinks get a Playwright check, authenticated work goes through the browser profile, each
   subagent writes its own record and hands back <=10 lines. Crew by role (subagent_type):

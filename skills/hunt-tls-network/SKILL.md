@@ -1,6 +1,7 @@
 ---
 name: hunt-tls-network
-description: "TRIGGER — during recon, evaluating a target's TLS/DNS posture: cipher suites, cert validity, SPF/DKIM/DMARC, AXFR zone transfer, dangling CNAME, CAA records. SKIP — hunt-subdomain once a dangling CNAME is confirmed exploitable (do the takeover there); treat missing-HSTS/missing-CAA/self-signed-cert-with-no-MITM-position as non-findings rather than invoking either skill."
+description: "TRIGGER — during recon, evaluating a target's TLS/DNS posture: cipher suites, cert validity, SPF/DKIM/DMARC, AXFR zone transfer, dangling CNAME, CAA records. SKIP — cases owned by hunt-subdomain go there."
+routing: "TRIGGER — during recon, evaluating a target's TLS/DNS posture: cipher suites, cert validity, SPF/DKIM/DMARC, AXFR zone transfer, dangling CNAME, CAA records. SKIP — hunt-subdomain once a dangling CNAME is confirmed exploitable (do the takeover there); treat missing-HSTS/missing-CAA/self-signed-cert-with-no-MITM-position as non-findings rather than invoking either skill."
 sources: portswigger_research, ssl_labs_research, hstspreload_org
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: hunt-mfa-bypass
-description: "TRIGGER — tracing an auth flow with a 2FA/OTP/MFA step: check whether MFA is enforced as middleware vs per-endpoint, whether the post-login URL is reachable by direct navigation, whether an OTP code can be replayed or brute-forced, whether recovery codes leak via `/api/me`. SKIP — hunt-ato once 2+ primitives are chained into a demonstrated takeover — log the full chain there instead; hunt-brute-force for pure high-volume credential guessing with no MFA-step component."
+description: "TRIGGER — tracing an auth flow with a 2FA/OTP/MFA step: check whether MFA is enforced as middleware vs per-endpoint, whether the post-login URL is reachable by direct navigation… SKIP — cases owned by hunt-ato, hunt-brute-force go there."
+routing: "TRIGGER — tracing an auth flow with a 2FA/OTP/MFA step: check whether MFA is enforced as middleware vs per-endpoint, whether the post-login URL is reachable by direct navigation, whether an OTP code can be replayed or brute-forced, whether recovery codes leak via `/api/me`. SKIP — hunt-ato once 2+ primitives are chained into a demonstrated takeover — log the full chain there instead; hunt-brute-force for pure high-volume credential guessing with no MFA-step component."
 ---
 
 ## 19. MFA / 2FA BYPASS

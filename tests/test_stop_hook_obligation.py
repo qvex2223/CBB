@@ -100,7 +100,7 @@ class EveryWavePrintsTheVerdict(unittest.TestCase):
         """The wording changed on 2026-11-18 and the obligation got stronger, not weaker.
 
         It used to read "advisory for this client". That is exactly how it was read: the line
-        printed on every wave of the intigriti/1password hunt and the session still handed the
+        printed on every wave of the intigriti/pwmanager hunt and the session still handed the
         turn back to the operator after each single lane, twice, 17 minutes idle the first time.
         It is now a numbered wave protocol, and `tests/test_autohunt_wave_protocol.py` pins the
         steps. This test keeps pinning what it always pinned — that a hookless client is told

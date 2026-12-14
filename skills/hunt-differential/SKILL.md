@@ -1,6 +1,7 @@
 ---
 name: hunt-differential
-description: "TRIGGER — you need a finding and the honest way to get one is to hold everything still and move exactly one dimension: role A vs role B, with auth vs without, /v2 vs /v1, declared vs observed, valid input vs garbage. SKIP — you are hunting a known class and already have a payload list (use that hunt-* skill); hunt-anomaly when the question is open-ended 'what does not add up', hunt-auth-bypass when the axis is specifically authentication, hunt-idor when the axis is specifically object ownership and the object is named."
+description: "TRIGGER — you need a finding and the honest way to get one is to hold everything still and move exactly one dimension: role A vs role B, with auth vs without, /v2 vs /v1… SKIP — cases owned by hunt-anomaly, hunt-auth-bypass, hunt-idor go there."
+routing: "TRIGGER — you need a finding and the honest way to get one is to hold everything still and move exactly one dimension: role A vs role B, with auth vs without, /v2 vs /v1, declared vs observed, valid input vs garbage. SKIP — you are hunting a known class and already have a payload list (use that hunt-* skill); hunt-anomaly when the question is open-ended 'what does not add up', hunt-auth-bypass when the axis is specifically authentication, hunt-idor when the axis is specifically object ownership and the object is named."
 sources: operator
 report_count: 0
 ---

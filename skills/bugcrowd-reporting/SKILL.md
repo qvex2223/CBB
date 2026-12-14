@@ -1,6 +1,7 @@
 ---
 name: bugcrowd-reporting
-description: "TRIGGER — filing a Bugcrowd submission; VRT category has no exact match; triager closed a report as OOS or downgraded severity; cross-referencing a chained submission; scope splits QA vs production. SKIP — report-writing for platform-agnostic body/tone/CVSS scoring; triage-validation for the pre-submit correctness gate (run that first — this skill only covers Bugcrowd-specific presentation on top of an already-validated finding)."
+description: "TRIGGER — filing a Bugcrowd submission; VRT category has no exact match; triager closed a report as OOS or downgraded severity; cross-referencing a chained submission… SKIP — cases owned by report-writing, triage-validation go there."
+routing: "TRIGGER — filing a Bugcrowd submission; VRT category has no exact match; triager closed a report as OOS or downgraded severity; cross-referencing a chained submission; scope splits QA vs production. SKIP — report-writing for platform-agnostic body/tone/CVSS scoring; triage-validation for the pre-submit correctness gate (run that first — this skill only covers Bugcrowd-specific presentation on top of an already-validated finding)."
 ---
 
 # BUGCROWD REPORTING — Program-Specific Tactics

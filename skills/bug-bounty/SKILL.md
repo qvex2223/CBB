@@ -1,6 +1,7 @@
 ---
 name: bug-bounty
-description: "TRIGGER — topic-match routing: need a short list of the 2-3 relevant hunt-* skills for a target, or general 'what bug classes apply here' guidance. Orchestrator only — hands off to hunt-dispatch (engagement-mode fingerprint), web2-recon/offensive-osint (recon execution), triage-validation then report-writing (finding pipeline). SKIP — bb-local-toolkit when the question is a concrete tool/wordlist path, not bug-class routing; don't load every hunt-* simultaneously — pick 2-3 by topic match and close this skill once routed."
+description: "TRIGGER — topic-match routing: need a short list of the 2-3 relevant hunt-* skills for a target, or general 'what bug classes apply here' guidance… SKIP — cases owned by bb-local-toolkit go there."
+routing: "TRIGGER — topic-match routing: need a short list of the 2-3 relevant hunt-* skills for a target, or general 'what bug classes apply here' guidance. Orchestrator only — hands off to hunt-dispatch (engagement-mode fingerprint), web2-recon/offensive-osint (recon execution), triage-validation then report-writing (finding pipeline). SKIP — bb-local-toolkit when the question is a concrete tool/wordlist path, not bug-class routing; don't load every hunt-* simultaneously — pick 2-3 by topic match and close this skill once routed."
 ---
 
 # Bug Bounty Master Workflow

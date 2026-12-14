@@ -1,6 +1,7 @@
 ---
 name: hunt-cache-poison
-description: "TRIGGER — app sits behind a CDN/reverse-proxy (Cloudflare, Fastly, Akamai, GCP) and a request header (X-Forwarded-Host, X-HTTP-Method-Override) or an unkeyed cache input might get reflected into a cached response; suspected Web Cache Deception via path/extension confusion. SKIP — hunt-host-header for Host-header attacks that reach SSRF/password-reset/OAuth rather than a cached response; hunt-http-smuggling when the root cause is CL/TE parsing disagreement rather than a cache-key mismatch."
+description: "TRIGGER — app sits behind a CDN/reverse-proxy (Cloudflare, Fastly, Akamai, GCP) and a request header (X-Forwarded-Host… SKIP — cases owned by hunt-host-header, hunt-http-smuggling go there."
+routing: "TRIGGER — app sits behind a CDN/reverse-proxy (Cloudflare, Fastly, Akamai, GCP) and a request header (X-Forwarded-Host, X-HTTP-Method-Override) or an unkeyed cache input might get reflected into a cached response; suspected Web Cache Deception via path/extension confusion. SKIP — hunt-host-header for Host-header attacks that reach SSRF/password-reset/OAuth rather than a cached response; hunt-http-smuggling when the root cause is CL/TE parsing disagreement rather than a cache-key mismatch."
 sources: github, hackerone_public, portswigger_research, omergil_research, youstin_research
 report_count: 10
 ---
@@ -337,6 +338,16 @@ here whatever the cache did on its own.
 `victim-authorization-code`, `zero-click-ato-candidate`
 
 ---
+
+## GraphQL as GET — Web Cache Deception on an API
+
+Many GraphQL servers answer the same authenticated query over GET (`?query=`), and the CDN rules
+that keep `/graphql` POSTs uncached do not see a GET with a static-looking suffix. Send YOUR
+authenticated query as GET with a path delimiter the origin ignores and the cache does not:
+`/graphql;x.css?query=...`, `/graphql/..;/x.js?query=...`, `/graphql%3bx.css?query=...`. Then
+fetch the same URL from a second client with no credentials. Your own data in that answer is the
+proof (`X-Cache: HIT` or an `Age` header confirms it came from the cache). Own account only; never
+bait a victim URL.
 
 ## Real Impact Examples
 

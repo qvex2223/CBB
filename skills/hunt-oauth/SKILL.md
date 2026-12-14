@@ -1,6 +1,7 @@
 ---
 name: hunt-oauth
-description: "TRIGGER — target implements OAuth2/OIDC (`/authorize`, `/token`, a `redirect_uri` parameter present). SKIP — hunt-saml once the SSO protocol is confirmed SAML rather than OAuth/OIDC; hunt-ato once an OAuth bug (lax redirect_uri, account-link CSRF) is being chained into a full takeover — log the chain there."
+description: "TRIGGER — target implements OAuth2/OIDC (`/authorize`, `/token`, a `redirect_uri` parameter present). SKIP — cases owned by hunt-saml, hunt-ato go there."
+routing: "TRIGGER — target implements OAuth2/OIDC (`/authorize`, `/token`, a `redirect_uri` parameter present). SKIP — hunt-saml once the SSO protocol is confirmed SAML rather than OAuth/OIDC; hunt-ato once an OAuth bug (lax redirect_uri, account-link CSRF) is being chained into a full takeover — log the chain there."
 sources: github, hackerone_public, salt_labs, descope, detectify_labs, harel_research
 report_count: 19
 ---
@@ -463,3 +464,32 @@ purpose of this record written down anywhere, or only implied by which endpoint 
 the second factor is the step being skipped rather than the record being reused;
 `hunt-ato` once you hold the victim's session and are writing up the chain.
 
+
+## OIDC / SSO Invariants — Rules That Hold Whatever the Flow
+
+**Class:** `identity-claim`. Instead of hunting one flow's quirk, hold the IdP, the identity
+broker and the relying party to rules that must be true on *every* SSO deployment, and fire one
+arm per rule. A broken invariant is the finding; the flow it broke in is detail. The class came
+in with three cases in a week: PORTA (33 new bugs across identity brokers), Forgejo
+GHSA-99gf-43gm-6rwh and RabbitMQ GHSA-cfvg-5q96-8mhm.
+
+**Census first, zero payloads.** From your OWN login: `/.well-known/openid-configuration`, the
+token response, the userinfo response, and every `id_token`/`access_token` decoded (header + claims).
+Name the chain: IdP (Keycloak / Dex / Authentik / Auth0 / own SSO) → broker → relying party, and
+which one of them makes each decision below.
+
+| Invariant | Arm (own accounts only) | Broken when |
+|---|---|---|
+| An unverified address never becomes verified | Register, or change your email, to an address you control but do NOT confirm; log in through the broker or a social link | `email_verified: true` in the id_token/userinfo, or the RP links/creates an account by that address |
+| An anonymous caller never gets the confidential client's credentials | Call the app's token proxy / BFF (`/api/token`, `/auth/refresh`, `/oauth/proxy`) with no session | A token minted with `client_secret` (client_credentials, or a refresh token) comes back |
+| No auth decision outlives the token | Your own token after `exp`, after logout, after revocation, replayed on each resource server | A cached allow (gateway, plugin, management API) still answers |
+| A token is bound to the client it was minted for | Present client A's token to client B / another realm or tenant | `iss`, `aud` or `azp` unchecked; or the RP joins accounts on `email` instead of `sub` |
+| Claims are read at use time, not only at login | Change email / role / org at the IdP, then call the RP with the old session | The old claim still authorises |
+
+**Proof.** Read `/me` (or the RP's equivalent) back after the arm, and keep the decoded token next
+to it. A claim on its own is a hint; the RP acting on it is the impact.
+
+**SKIP** — `hunt-auth0` when the break is an Auth0 tenant setting (Rules/Actions, connection
+config); `hunt-saml` for SAML assertions; `token-purpose` above when the record is reused across
+two flows rather than a claim being wrong; `hunt-session` for invalidation on a plain cookie session
+with no IdP in the chain.

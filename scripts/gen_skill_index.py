@@ -21,6 +21,8 @@ REPORTS = REPO / "docs" / "disclosed-reports"
 OUT = REPO / "cbh" / "data" / "skill_index.json"
 
 DESC_RE = re.compile(r"^description:\s*(.+?)(?=\n[a-z_]+:|^---|\Z)", re.M | re.S)
+# The full TRIGGER/SKIP text, when the skill was split (scripts/split_skill_routing.py).
+ROUTING_RE = re.compile(r"^routing:\s*(.+?)(?=\n[a-z_]+:|^---|\Z)", re.M | re.S)
 
 
 def main() -> int:
@@ -29,7 +31,8 @@ def main() -> int:
         sm = d / "SKILL.md"
         if not d.is_dir() or not sm.exists():
             continue
-        m = DESC_RE.search(sm.read_text(encoding="utf-8"))
+        txt = sm.read_text(encoding="utf-8")
+        m = ROUTING_RE.search(txt) or DESC_RE.search(txt)
         if m:
             desc = m.group(1).strip().strip('"').strip("'").strip()
             skills[d.name] = desc[:2000]

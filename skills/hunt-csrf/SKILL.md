@@ -1,6 +1,7 @@
 ---
 name: hunt-csrf
-description: "TRIGGER — a state-changing request (POST/PUT/DELETE, GraphQL mutation) has no anti-CSRF token, or the token/SameSite/Origin check looks bypassable (subdomain sibling, path-traversal in the token check, text/plain content-type). SKIP — hunt-session for session-fixation/invalidation issues with no forged-cross-site-request component; hunt-websocket for CSWSH (WebSocket-handshake CSRF) specifically."
+description: "TRIGGER — a state-changing request (POST/PUT/DELETE, GraphQL mutation) has no anti-CSRF token, or the token/SameSite/Origin check looks bypassable (subdomain sibling… SKIP — cases owned by hunt-session, hunt-websocket go there."
+routing: "TRIGGER — a state-changing request (POST/PUT/DELETE, GraphQL mutation) has no anti-CSRF token, or the token/SameSite/Origin check looks bypassable (subdomain sibling, path-traversal in the token check, text/plain content-type). SKIP — hunt-session for session-fixation/invalidation issues with no forged-cross-site-request component; hunt-websocket for CSWSH (WebSocket-handshake CSRF) specifically."
 sources: github, hackerone_public, bugcrowd_public, github_security_advisories
 report_count: 15
 ---

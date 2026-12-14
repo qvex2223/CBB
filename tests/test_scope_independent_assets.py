@@ -161,12 +161,12 @@ class NetscanScopeFileTest(unittest.TestCase):
         self.assertEqual(len(self.scope.ip_scope), 4)
         for name in ("netscan.example", "www.netscan.example"):
             self.assertIsNone(self.scope.reject_reason(f"https://{name}/"), name)
-        for ip in ("185.74.107.5", "213.165.192.200", "130.193.60.65", "130.193.60.200"):
+        for ip in ("203.0.113.5", "198.51.100.200", "192.0.2.65", "192.0.2.200"):
             self.assertIsNone(self.scope.reject_reason(f"http://{ip}/"), ip)
 
     def test_excluded_vhost_and_neighbouring_addresses_are_denied(self):
         self.assertIsNotNone(self.scope.reject_reason("https://152.netscan.example/"))
-        for ip in ("130.193.60.63", "185.74.108.1", "213.165.192.127", "8.8.8.8"):
+        for ip in ("192.0.2.63", "203.0.114.1", "198.51.100.127", "8.8.8.8"):
             self.assertIsNotNone(self.scope.reject_reason(f"http://{ip}/"), ip)
 
 

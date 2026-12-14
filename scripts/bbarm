@@ -33,7 +33,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "engine"))
 UA = "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0"
-LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def _eng() -> Path | None:
@@ -51,6 +51,9 @@ def main(argv: list[str]) -> int:
     label, rest = argv[0], argv[1:]
     if not LABEL_RE.match(label):
         print(f"bbarm: label must match {LABEL_RE.pattern} (got {label!r})", file=sys.stderr)
+        if label.startswith("-"):
+            print("bbarm: the LABEL comes first, before any flag: "
+                  "bbarm <label> [--account …] [--dir …] [curl args] <url>", file=sys.stderr)
         return 2
     account = jar = lane_dir = None
     no_jar = keep = refresh = False
@@ -100,10 +103,17 @@ def main(argv: list[str]) -> int:
     has_ua = any(x in ("-A", "--user-agent") for x in curl) or any(
         x.lower().startswith("user-agent:") for x in curl)
     method = "GET"
+    # `curl -G` puts the `-d` data in the QUERY STRING and still sends a GET, so data flags do
+    # not imply POST when it is present. Measured 2026-12-02: a lane passing a secret as
+    # `-G --data-urlencode token@file` (to keep it out of `argv`) had every row printed as
+    # `POST` for requests the server answered as GETs — a method claim a write-up would carry.
+    # `-X` still wins over both, which the `method == "GET"` guard below already preserves.
+    get_flag = any(x in ("-G", "--get") for x in curl)
     for j, x in enumerate(curl):
         if x in ("-X", "--request") and j + 1 < len(curl):
             method = curl[j + 1].upper()
-        elif x in ("-d", "--data", "--data-binary", "--data-raw", "--json", "-F", "--form") and method == "GET":
+        elif x in ("-d", "--data", "--data-binary", "--data-raw", "--json", "-F", "--form") \
+                and method == "GET" and not get_flag:
             method = "POST"
         elif x in ("-I", "--head"):
             method = "HEAD"

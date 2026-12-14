@@ -1,6 +1,7 @@
 ---
 name: hunt-nosqli
-description: "TRIGGER — target uses MongoDB/Mongoose, CouchDB, or Redis, or a query parameter accepts a raw operator object (e.g. $gt/$ne/$where) into a filter/where field. SKIP — hunt-sqli once the backend is confirmed relational (Postgres/MySQL/MSSQL/Oracle) rather than NoSQL; hunt-graphql once the injectable argument sits inside a GraphQL resolver — log the DB-layer finding there instead, since query construction differs."
+description: "TRIGGER — target uses MongoDB/Mongoose, CouchDB, or Redis, or a query parameter accepts a raw operator object (e.g. $gt/$ne/$where) into a filter/where field. SKIP — cases owned by hunt-sqli, hunt-graphql go there."
+routing: "TRIGGER — target uses MongoDB/Mongoose, CouchDB, or Redis, or a query parameter accepts a raw operator object (e.g. $gt/$ne/$where) into a filter/where field. SKIP — hunt-sqli once the backend is confirmed relational (Postgres/MySQL/MSSQL/Oracle) rather than NoSQL; hunt-graphql once the injectable argument sits inside a GraphQL resolver — log the DB-layer finding there instead, since query construction differs."
 sources: hackerone_public
 report_count: 14
 ---

@@ -1,6 +1,7 @@
 ---
 name: hunt-business-logic
-description: "TRIGGER — a workflow trusts client-supplied state it shouldn't (price/quantity/discount fields, checkout amount, coupon re-application, a stale/archived price reference), or a multi-step process can be reordered, skipped, or repeated for an unintended benefit. SKIP — hunt-race-condition when the bug needs concurrent requests (double-redemption via timing) rather than a single-request logic flaw; hunt-idor when the issue is purely 'wrong object ID returns unauthorized data' with no financial/state-manipulation component."
+description: "TRIGGER — a workflow trusts client-supplied state it shouldn't (price/quantity/discount fields, checkout amount, coupon re-application, a stale/archived price reference)… SKIP — cases owned by hunt-race-condition, hunt-idor go there."
+routing: "TRIGGER — a workflow trusts client-supplied state it shouldn't (price/quantity/discount fields, checkout amount, coupon re-application, a stale/archived price reference), or a multi-step process can be reordered, skipped, or repeated for an unintended benefit. SKIP — hunt-race-condition when the bug needs concurrent requests (double-redemption via timing) rather than a single-request logic flaw; hunt-idor when the issue is purely 'wrong object ID returns unauthorized data' with no financial/state-manipulation component."
 sources: hackerone_public, github
 report_count: 12
 ---

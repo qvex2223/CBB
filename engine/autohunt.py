@@ -232,7 +232,7 @@ def pick_role(assess: dict, queue: dict, unrefuted_findings=()) -> tuple[str, st
     `unrefuted_findings` is the SECOND half of "not fully confirmed": a finding with a
     PASSing PoC but no current kill attempt. `refuter_share` already hands the whole wave
     to confirmation for either half, so without this branch the header and the briefs
-    disagreed — measured on the 2026-11-14 replay, `tumar/freedom` printed
+    disagreed — measured on the 2026-11-14 replay, `tumar/brokerc` printed
     `lead role deep-hunter — 68 workable lead(s)` above three refuter briefs.
     """
     if assess.get("claimed_but_unproven"):
@@ -983,7 +983,7 @@ def render(w: dict) -> str:
     L.append(f"Stop gate: {'may stop' if w['allow_stop'] else 'KEEP HUNTING'} — "
              f"{w['stop_reason'][:160] or 'no reason recorded'}")
     if not w.get("stop_hook"):
-        # An advisory is not a mechanism. Measured on intigriti/1password 2026-11-18: this
+        # An advisory is not a mechanism. Measured on intigriti/pwmanager 2026-11-18: this
         # exact line printed on every wave and the session still handed the turn back to the
         # operator after each single lane — twice, 17 minutes idle the first time — because
         # "continuing is YOUR obligation" reads as a reminder, not as a step to execute. So the

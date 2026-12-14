@@ -2,7 +2,7 @@
 """cleanup — what our lanes created on our own accounts, and proof it was deleted.
 
 Operator, 2026-11-21: "он что то делает а потом меня просит удалить убрать — раз он создал
-пусть сам и удаляет". Measured on social1 (session ae9dd6c7, 2026-11-20/21): lanes created
+пусть сам и удаляет". Measured on social_sn (session ae9dd6c7, 2026-11-20/21): lanes created
 test apps, a community, a public page, a chat, a poll, a service message and a public article,
 then handed five of them to the operator to delete by hand. The causes:
   * nothing recorded what was created, so the next lane did not know what to remove;

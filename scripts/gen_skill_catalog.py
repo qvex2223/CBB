@@ -31,7 +31,7 @@ GROUPS = [
 
 
 def parse_frontmatter(path):
-    name = desc = ""
+    name = desc = routing = ""
     report_count = None
     with open(path, encoding="utf-8") as fh:
         raw = fh.read()
@@ -41,15 +41,17 @@ def parse_frontmatter(path):
     for i in range(1, len(lines)):
         if lines[i].strip() == "---":
             break
-        m = re.match(r"^(name|description|report_count):\s*(.*)$", lines[i])
+        m = re.match(r"^(name|description|routing|report_count):\s*(.*)$", lines[i])
         if m:
             k, v = m.group(1), m.group(2).strip()
             if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
                 v = v[1:-1].strip()
             if k == "name":
                 name = v
-            elif k == "description":
+            elif k == "description" and not routing:
                 desc = v
+            elif k == "routing":
+                routing = desc = v
             elif k == "report_count":
                 report_count = v
     return {"name": name, "description": desc, "report_count": report_count}

@@ -1,6 +1,7 @@
 ---
 name: security-arsenal
-description: "TRIGGER — need a specific payload/bypass string (XSS/SSRF/SQLi/XXE/NoSQLi/command-injection/SSTI/IDOR/path-traversal/smuggling/WebSocket/MFA), a gf pattern name, or a check against the always-rejected list before spending time on a lead. SKIP — the matching hunt-* skill for the surrounding methodology/detection context; this skill is payload/reference lookup only, not the hunting approach itself."
+description: "TRIGGER — need a specific payload/bypass string (XSS/SSRF/SQLi/XXE/NoSQLi/command-injection/SSTI/IDOR/path-traversal/smuggling/WebSocket/MFA), a gf pattern name… SKIP — the matching hunt-* skill for the surrounding methodology/detection context."
+routing: "TRIGGER — need a specific payload/bypass string (XSS/SSRF/SQLi/XXE/NoSQLi/command-injection/SSTI/IDOR/path-traversal/smuggling/WebSocket/MFA), a gf pattern name, or a check against the always-rejected list before spending time on a lead. SKIP — the matching hunt-* skill for the surrounding methodology/detection context; this skill is payload/reference lookup only, not the hunting approach itself."
 ---
 
 # SECURITY ARSENAL

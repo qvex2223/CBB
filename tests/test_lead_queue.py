@@ -590,7 +590,7 @@ class GenericSessionCapability(unittest.TestCase):
     """A slug qualified only by the engagement's own name is a plain session we may hold.
 
     Regression: `sn-account-session` names no ROLE_WORD, so `_account_need` returned it as an
-    unmet credential and ~400 social1 lead files were printed REGISTER FIRST while the
+    unmet credential and ~400 social_sn lead files were printed REGISTER FIRST while the
     engagement held live sessions. Three lanes were spent rediscovering already-measured items.
     The acmeshop fix this sits beside must survive: a slug that NAMES a role it does not
     hold, or keeps any other qualifier, is still unmet.

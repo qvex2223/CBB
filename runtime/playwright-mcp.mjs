@@ -185,7 +185,7 @@ else if (viaCaido) {
     // ERR_CERT_AUTHORITY_INVALID (Caido's CA is not trusted), and Chrome 155 does NOT let
     // the context-level `ignoreHTTPSErrors` absorb that on a proxied connection — it
     // reconnects ~32 times and surfaces net::ERR_TOO_MANY_RETRIES in ~150 ms. That is the
-    // error the `playwright-direct` markers on 1password and webmail1 were written for, and
+    // error the `playwright-direct` markers on pwmanager and webmail1 were written for, and
     // it failed on example.com too. With this switch example.com and chromewebstore load
     // 200 through Caido over HTTP/1.1 and HTTP/2 alike. Firefox was never affected
     // (`security.enterprise_roots.enabled` below). The browser only ever talks to Caido.

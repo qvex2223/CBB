@@ -66,7 +66,7 @@ RESTRICTED = {
     "dalfox": "Same rule. A single confirmed injection point, never a crawl.",
     "nomore403": "One invocation is **dozens of requests at one path**, and it does not go through `bbcurl` — so it carries no pacing and no audit row. Point it at a single confirmed 403, never a list, and expect the hunt-nudge gate to ask for `hunt-auth-bypass` first.",
     "katana": "Disabled inside an engagement unless `profile.json` sets `allow_bulk_tools: true`; when enabled it takes concurrency and rate from that profile, not from its own defaults.",
-    "interactsh-client": "The OOB channel resolves through a **public third-party server**, so callback data leaves this machine. **Forbidden outright on `*.rteam.kz`.** Elsewhere it needs `\"allow_oob\": true` in the engagement's `profile.json`.",
+    "interactsh-client": "The OOB channel resolves through a **public third-party server**, so callback data leaves this machine. **Forbidden outright on `*.redprog.example`.** Elsewhere it needs `\"allow_oob\": true` in the engagement's `profile.json`.",
     "notify": "Reaches an external chat/webhook, so it **publishes** whatever it is piped. Findings text only, never response bodies or subscriber identity. The one tool here that can reach the operator mid-run, which matters because continuous mode means nobody is watching the terminal.",
 }
 

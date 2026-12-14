@@ -1,6 +1,7 @@
 ---
 name: hunt-nextjs
-description: "TRIGGER — target fingerprints as Next.js 13/14/15 (`_next/` paths, `x-powered-by: Next.js`, RSC payloads). Covers Server Actions, Middleware auth-bypass via static-asset paths, ISR cache poisoning, `/_next/image` SSRF. SKIP — hunt-nodejs for generic Node/Express bugs not specific to the Next.js routing/rendering layer; hunt-cache-poison for CDN-level (not ISR-level) cache poisoning."
+description: "TRIGGER — target fingerprints as Next.js 13/14/15 (`_next/` paths, `x-powered-by: Next.js`, RSC payloads)… SKIP — cases owned by hunt-nodejs, hunt-cache-poison go there."
+routing: "TRIGGER — target fingerprints as Next.js 13/14/15 (`_next/` paths, `x-powered-by: Next.js`, RSC payloads). Covers Server Actions, Middleware auth-bypass via static-asset paths, ISR cache poisoning, `/_next/image` SSRF. SKIP — hunt-nodejs for generic Node/Express bugs not specific to the Next.js routing/rendering layer; hunt-cache-poison for CDN-level (not ISR-level) cache poisoning."
 sources: "cve_database (CVE-2024-34351 / GHSA-fr5h-rqp8-mj6g), Next.js advisories"
 report_count: 0
 ---

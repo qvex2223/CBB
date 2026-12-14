@@ -361,7 +361,7 @@ def standoff_open_slugs():
 
 
 def standoff_ai_banned():
-    """Kept for callers. Empty: VK/MAX/RuStore folders no longer carry an AI-ban avatar."""
+    """Kept for callers. Empty: social-network/MAX/RuStore folders no longer carry an AI-ban avatar."""
     return set()
 
 

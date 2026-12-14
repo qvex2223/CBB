@@ -1,6 +1,7 @@
 ---
 name: hunt-anomaly
-description: "TRIGGER — you need findings that no hunt-* class will name for you: the app believes a header, an older API still answers, a status is client-writable, a safe method fires an action, an answer never moves no matter the input. SKIP — you already know the class and it has a skill (use hunt-idor / hunt-sqli / hunt-ssrf …); hunt-differential once the question is specifically 'do these two states disagree', hunt-invariants once the question is specifically 'can I make money or state impossible'."
+description: "TRIGGER — you need findings that no hunt-* class will name for you: the app believes a header, an older API still answers, a status is client-writable… SKIP — cases owned by hunt-idor, hunt-sqli, hunt-ssrf, hunt-differential, hunt-invariants go there."
+routing: "TRIGGER — you need findings that no hunt-* class will name for you: the app believes a header, an older API still answers, a status is client-writable, a safe method fires an action, an answer never moves no matter the input. SKIP — you already know the class and it has a skill (use hunt-idor / hunt-sqli / hunt-ssrf …); hunt-differential once the question is specifically 'do these two states disagree', hunt-invariants once the question is specifically 'can I make money or state impossible'."
 sources: operator
 report_count: 0
 ---

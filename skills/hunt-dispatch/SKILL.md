@@ -1,6 +1,7 @@
 ---
 name: hunt-dispatch
-description: "TRIGGER — internal use only: invoked right after `/hunt` receives a box answer (blackbox|greybox), to fingerprint the target and load the matching framework/stack skill set. SKIP — not for direct user invocation; if unsure what to test, use bb-methodology instead."
+description: "TRIGGER — internal use only: invoked right after `/hunt` receives a box answer (blackbox|greybox), to fingerprint the target and load the matching framework/stack skill set. SKIP — cases owned by bb-methodology go there."
+routing: "TRIGGER — internal use only: invoked right after `/hunt` receives a box answer (blackbox|greybox), to fingerprint the target and load the matching framework/stack skill set. SKIP — not for direct user invocation; if unsure what to test, use bb-methodology instead."
 ---
 
 # hunt-dispatch

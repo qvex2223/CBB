@@ -1,6 +1,7 @@
 ---
 name: hunt-ntlm-info
-description: "TRIGGER — target returns `WWW-Authenticate: NTLM` or `Negotiate` anonymously on an internet-facing IIS/SharePoint/Exchange endpoint. SKIP — hunt-sharepoint once the same host also exposes `/_layouts/15/` or SharePoint-specific headers (chain both, but log the SharePoint attack surface there); hunt-ldap for AD/directory-backend attacks beyond the anonymous Type-2 handshake leak."
+description: "TRIGGER — target returns `WWW-Authenticate: NTLM` or `Negotiate` anonymously on an internet-facing IIS/SharePoint/Exchange endpoint. SKIP — cases owned by hunt-sharepoint, hunt-ldap go there."
+routing: "TRIGGER — target returns `WWW-Authenticate: NTLM` or `Negotiate` anonymously on an internet-facing IIS/SharePoint/Exchange endpoint. SKIP — hunt-sharepoint once the same host also exposes `/_layouts/15/` or SharePoint-specific headers (chain both, but log the SharePoint attack surface there); hunt-ldap for AD/directory-backend attacks beyond the anonymous Type-2 handshake leak."
 sources: github, authorized-engagement
 report_count: 1
 ---
@@ -43,7 +44,7 @@ WWW-Authenticate: Negotiate, NTLM
 /owa/                                  (Outlook Web App)
 /Microsoft-Server-ActiveSync           (ActiveSync)
 /PowerShell                            (Exchange Mgmt Shell over HTTPS)
-/api/v3/                               (TeamCity, a third-party vendor)
+/api/v3/                               (TeamCity, Atlassian)
 /wsus/                                 (Windows Server Update Services)
 /manager/html                          (some Tomcat behind IIS)
 /iisstart.htm                          (default IIS, sometimes reveals NTLM upstream)

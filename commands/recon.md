@@ -104,7 +104,7 @@ that last one is the highest-signal row recon produces on a target you have alre
 ```bash
 katana …           # disabled inside an engagement unless profile.json sets allow_bulk_tools
 nuclei -t <one specific template> -u <one confirmed host>    # never a sweep
-interactsh-client  # OOB leaves this machine — forbidden on RTEAM, needs allow_oob elsewhere
+interactsh-client  # OOB leaves this machine — forbidden on REDPROG, needs allow_oob elsewhere
 ```
 
 ## Output

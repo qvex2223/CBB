@@ -163,7 +163,7 @@ class ThePickedRole(unittest.TestCase):
 
         `refuter_share` hands the whole wave to confirmation for either half, but the lead
         role was picked from `claimed_but_unproven` alone. Measured on the 2026-11-14
-        decision replay: `tumar/freedom` printed `lead role deep-hunter — 68 workable
+        decision replay: `tumar/brokerc` printed `lead role deep-hunter — 68 workable
         lead(s)/primitive(s) in the queue` above three refuter briefs, so the header
         contradicted every brief under it.
         """

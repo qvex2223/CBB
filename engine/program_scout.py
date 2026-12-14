@@ -2,7 +2,7 @@
 """program_scout — which Standoff 365 programme is worth the next week, and what changed.
 
 Written 2026-10-20. Programme choice was manual and 66 of 70 programmes were never
-touched; VK cut its payouts between two snapshots and we found out by accident.
+touched; social-network cut its payouts between two snapshots and we found out by accident.
 
 Reads ONLY the platform (bugbounty.standoff365.com, the public programme pages a
 browser loads) — never a programme's own assets. ~1 request/second.

@@ -1,6 +1,7 @@
 ---
 name: hunt-host-header
-description: "TRIGGER — a forgot-password email builds an absolute link from the Host header; the app sits behind a CDN/reverse-proxy that may leave Host unkeyed in the cache; an OAuth/OIDC endpoint builds redirect_uri or issuer from Host; the app forwards X-Original-URL/X-Rewrite-URL. SKIP — hunt-cache-poison once confirmed impact is a cached response for other users rather than SSRF/ATO/OAuth poisoning; hunt-ssrf once routing-based SSRF via Host is the primary path — this skill covers the Host-header entry point, hunt-ssrf covers exploiting the resulting internal request."
+description: "TRIGGER — a forgot-password email builds an absolute link from the Host header; the app sits behind a CDN/reverse-proxy that may leave Host unkeyed in the cache… SKIP — cases owned by hunt-cache-poison, hunt-ssrf go there."
+routing: "TRIGGER — a forgot-password email builds an absolute link from the Host header; the app sits behind a CDN/reverse-proxy that may leave Host unkeyed in the cache; an OAuth/OIDC endpoint builds redirect_uri or issuer from Host; the app forwards X-Original-URL/X-Rewrite-URL. SKIP — hunt-cache-poison once confirmed impact is a cached response for other users rather than SSRF/ATO/OAuth poisoning; hunt-ssrf once routing-based SSRF via Host is the primary path — this skill covers the Host-header entry point, hunt-ssrf covers exploiting the resulting internal request."
 sources: portswigger_research, hackerone_public
 report_count: 16
 ---

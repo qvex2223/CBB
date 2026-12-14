@@ -520,8 +520,10 @@ def load_skill_descriptions() -> dict[str, str]:
             text = sm.read_text(encoding="utf-8")
         except Exception:
             continue
-        m = re.search(r"^description:\s*(.+?)(?=\n[a-z_]+:|^---|\Z)",
-                      text, re.M | re.S)
+        # `routing:` (full TRIGGER/SKIP) wins over the short `description:`.
+        m = (re.search(r"^routing:\s*(.+?)(?=\n[a-z_]+:|^---|\Z)", text, re.M | re.S)
+             or re.search(r"^description:\s*(.+?)(?=\n[a-z_]+:|^---|\Z)",
+                          text, re.M | re.S))
         if m:
             desc = m.group(1).strip().strip('"').strip("'").strip()
             SKILL_DESC_CACHE[skill_dir.name] = desc[:2000]
@@ -660,6 +662,14 @@ def _responses_mod():
     _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
     import responses  # type: ignore
     return responses
+
+
+def cmd_recgrep(args: argparse.Namespace) -> int:
+    """`cbh recgrep` — engine/recgrep.py: the record, grepped without flooding the context."""
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
+    import recgrep  # type: ignore
+    return recgrep.main(args.rest)
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
@@ -2108,6 +2118,12 @@ def main() -> int:
                              "and which answered every request the same way")
     p_diff.set_defaults(func=cmd_diff)
 
+    p_rg = sub.add_parser("recgrep", add_help=False,
+                          help="search the engagement record (hosts/, notes.md, funnel) with "
+                               "lines cut and hits capped — the context-cheap grep")
+    p_rg.add_argument("rest", nargs=argparse.REMAINDER)
+    p_rg.set_defaults(func=cmd_recgrep)
+
     p_spec = sub.add_parser("spec", help="generate a poc_runtime spec from a request already fired")
     p_spec.add_argument("url", help="substring of the URL to rebuild")
     p_spec.add_argument("--engagement", default="", help="limit to one engagement")
@@ -2258,6 +2274,10 @@ def main() -> int:
         sys.path.insert(0, str(REPO_ROOT / "engine"))
         module = __import__(ENGINE_MODULES[sys.argv[1]], fromlist=["main"])
         return module.main(sys.argv[2:])
+    # recgrep owns its whole argv (its own -F/-s/--help); argparse's REMAINDER would let the
+    # top-level parser eat a leading option first.
+    if len(sys.argv) > 1 and sys.argv[1] == "recgrep":
+        return cmd_recgrep(argparse.Namespace(rest=sys.argv[2:]))
     args = parser.parse_args()
     return args.func(args)
 

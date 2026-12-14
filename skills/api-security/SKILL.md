@@ -1,6 +1,7 @@
 ---
 name: api-security
-description: "TRIGGER — an API surface is already mapped (by api-recon, a swagger/openapi doc or a JS bundle) and you are attacking it as a whole: which of REST / GraphQL / WebSocket / SOAP enforces the check, BOLA/BFLA across roles, excessive data exposure, rate-limit trust confusion, JWT and OAuth weaknesses. SKIP — api-recon while the surface is still being mapped; hunt-idor for one named object reference; hunt-graphql for GraphQL-internal abuse; hunt-api-misconfig for JWT-internal flaws, mass assignment and verb tampering; hunt-trusted-header-auth when identity comes from a request header."
+description: "TRIGGER — an API surface is already mapped (by api-recon, a swagger/openapi doc or a JS bundle) and you are attacking it as a whole: which of REST / GraphQL / WebSocket / SOAP… SKIP — cases owned by api-recon, hunt-idor, hunt-graphql, hunt-api-misconfig, hunt-trusted-header-auth go there."
+routing: "TRIGGER — an API surface is already mapped (by api-recon, a swagger/openapi doc or a JS bundle) and you are attacking it as a whole: which of REST / GraphQL / WebSocket / SOAP enforces the check, BOLA/BFLA across roles, excessive data exposure, rate-limit trust confusion, JWT and OAuth weaknesses. SKIP — api-recon while the surface is still being mapped; hunt-idor for one named object reference; hunt-graphql for GraphQL-internal abuse; hunt-api-misconfig for JWT-internal flaws, mass assignment and verb tampering; hunt-trusted-header-auth when identity comes from a request header."
 sources: artex
 ---
 

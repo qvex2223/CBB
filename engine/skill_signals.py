@@ -37,6 +37,13 @@ PATH_SIGNALS: List[Tuple[str, str, str, bool]] = [
     (r"/(magic-?link|passwordless|email-link|device[-_]code)\b",
                                         "token-purpose",         "hunt-oauth",             True),
     (r"/sign-?in/(social|oauth|provider)", "oauth",              "hunt-oauth",             True),
+    # The OIDC surface that is not /oauth|/authorize|/token: discovery, userinfo, keys,
+    # introspection, and app-side token proxies. Ranked, NOT gated (block=False): fetching a
+    # discovery document or JWKS is recon, and refusing it until a skill loads would only
+    # cost a lane a turn.
+    (r"/(\.well-known/openid-configuration|userinfo|jwks(\.json)?|introspect|"
+     r"token[-_]?proxy|auth/refresh)\b",
+                                        "identity-claim",        "hunt-oauth",             False),
     (r"/(otp|verify|2fa|mfa|resend)\b", "mfa",                   "hunt-mfa-bypass",        True),
     (r"/(login|signin|signup|register|auth)\b", "auth-bypass",   "hunt-auth-bypass",       True),
     (r"/(upload|attachment|avatar)",    "file-upload",           "hunt-file-upload",       True),

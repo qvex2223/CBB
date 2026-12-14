@@ -258,6 +258,75 @@ def self_kill_hazard(cmd: str, scan: str | None = None) -> str:
     return ""
 
 
+# --- Clock polling. Binds a worker (a subagent, or CBH_AGENT_ROLE=worker). ----------------
+# Incident 2026-12-07 (webmail1, session a159e3bf, refuter a0f40c56): a lane waiting ~14 min
+# for a timed re-read could not `sleep` in the foreground, so it kept itself alive with
+# `date +%H:%M` — 255 calls in a row, each one re-reading a ~160k-token context: ~41M
+# tokens, a tenth of the whole six-hour session, for one wait. Measured over 3 227 worker
+# transcripts: a clock-only command ran alone 32 times and twice in a row 4 times; three
+# in a row happened only in that incident. So the THIRD consecutive clock-only command
+# (date / sleep N / echo / true, nothing else) is denied, and the denial says what to do.
+CLOCK_ONLY = re.compile(
+    r"^\s*(?:date\b[^;&|\n]*|sleep\s+[\d.]+[smh]?|echo\b[^;&|\n]*|true|:)"
+    r"(?:\s*(?:;|&&|\|\||\n)\s*(?:date\b[^;&|\n]*|sleep\s+[\d.]+[smh]?|echo\b[^;&|\n]*|true|:))*"
+    r"\s*;?\s*$")
+CLOCK_POLL_LIMIT = 3
+
+
+def _clock_state_dir() -> Path:
+    env = os.environ.get("CBH_CLOCK_POLL_DIR")
+    if env:
+        return Path(env)
+    try:
+        import paths as _P  # type: ignore
+        return _P.memory_dir() / "pacing" / "clock-poll"
+    except Exception:  # noqa: BLE001
+        return Path(__file__).resolve().parent.parent / "hunt-memory" / "pacing" / "clock-poll"
+
+
+def clock_poll_hazard(cmd: str, key: str) -> str:
+    """Count consecutive clock-only commands per agent; deny the CLOCK_POLL_LIMIT-th.
+
+    Any other Bash command resets the count. State is one small file per agent key,
+    pruned after a day. Errors never block (the caller treats them as no hazard).
+    """
+    if not key:
+        return ""
+    d = _clock_state_dir()
+    f = d / (re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:120] + ".n")
+    if not CLOCK_ONLY.match(cmd or ""):
+        try:
+            f.unlink()
+        except FileNotFoundError:
+            pass
+        return ""
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        n = int(f.read_text().strip() or "0") + 1
+    except (FileNotFoundError, ValueError):
+        n = 1
+    f.write_text(str(n))
+    if n == 1:
+        try:
+            import time
+            cutoff = time.time() - 86400
+            for old in d.glob("*.n"):
+                if old.stat().st_mtime < cutoff:
+                    old.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+    if n < CLOCK_POLL_LIMIT:
+        return ""
+    return ("CONTROL-GUARD: clock polling — this is clock-only command #%d in a row. Every "
+            "call re-reads your whole context (a 255-call `date` loop cost ~41M tokens on "
+            "2026-12-07), so waiting this way is the most expensive thing a lane can do. "
+            "Wait ONCE instead: start the wait and the re-read as ONE background command "
+            "(Bash run_in_background: `sleep 840; <the re-read>`), then make NO further calls "
+            "— its exit wakes you with the output. A wait longer than ~15 min: write T0 and "
+            "the due time into the item and hand back now; the orchestrator schedules the "
+            "re-read lane." % n)
+
+
 def main() -> int:
     # A client that is not Claude Code carries none of the worker signals below, and one
     # such client edited profile.json in its first hunt (2026-11-10). So for anything
@@ -292,6 +361,14 @@ def main() -> int:
             sk = self_kill_hazard(raw)
         if sk:
             return _deny(sk)
+        if is_worker:
+            try:
+                key = ev.get("agent_id") or ("session-" + str(ev.get("session_id") or ""))
+                cp = clock_poll_hazard(raw, key if key != "session-" else "")
+            except Exception:  # noqa: BLE001
+                cp = ""
+            if cp:
+                return _deny(cp)
     if not other_client and not is_worker:
         return 0
     msg = ("CONTROL-GUARD: agents may not change engagement controls "

@@ -1,6 +1,7 @@
 ---
 name: hunt-rce
-description: "TRIGGER — a confirmed primitive (deserialization, LFI, SSTI, file upload, command injection) is being escalated to actual code execution, or the target exposes a known 1-day RCE (unpatched CVE with public PoC). SKIP — the specific primitive skill (hunt-deserialization, hunt-lfi, hunt-ssti, hunt-file-upload) for finding/confirming the entry point itself; use this skill once the entry point is confirmed and the goal is proving `whoami`-level execution."
+description: "TRIGGER — a confirmed primitive (deserialization, LFI, SSTI, file upload, command injection) is being escalated to actual code execution… SKIP — cases owned by hunt-deserialization, hunt-lfi, hunt-ssti, hunt-file-upload go there."
+routing: "TRIGGER — a confirmed primitive (deserialization, LFI, SSTI, file upload, command injection) is being escalated to actual code execution, or the target exposes a known 1-day RCE (unpatched CVE with public PoC). SKIP — the specific primitive skill (hunt-deserialization, hunt-lfi, hunt-ssti, hunt-file-upload) for finding/confirming the entry point itself; use this skill once the entry point is confirmed and the goal is proving `whoami`-level execution."
 sources: github, hackerone_public
 report_count: 67
 ---

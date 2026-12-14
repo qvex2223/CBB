@@ -1,6 +1,7 @@
 ---
 name: hunt-sqli
-description: "TRIGGER — a parameter reaches a relational-DB query (Postgres/MySQL/MSSQL/Oracle/Salesforce SOQL) — error messages, timing differences, or ORM raw-fragment usage (Django `.extra()`, Sequelize `literal()`) suggest unsanitized input reaching SQL. SKIP — hunt-nosqli once the backend is confirmed MongoDB/CouchDB/Redis; hunt-graphql once the injectable argument is a GraphQL resolver parameter — log the injection there, since the discovery path differs."
+description: "TRIGGER — a parameter reaches a relational-DB query (Postgres/MySQL/MSSQL/Oracle/Salesforce SOQL) — error messages, timing differences… SKIP — cases owned by hunt-nosqli, hunt-graphql go there."
+routing: "TRIGGER — a parameter reaches a relational-DB query (Postgres/MySQL/MSSQL/Oracle/Salesforce SOQL) — error messages, timing differences, or ORM raw-fragment usage (Django `.extra()`, Sequelize `literal()`) suggest unsanitized input reaching SQL. SKIP — hunt-nosqli once the backend is confirmed MongoDB/CouchDB/Redis; hunt-graphql once the injectable argument is a GraphQL resolver parameter — log the injection there, since the discovery path differs."
 sources: github, hackerone_public, github_security_advisories, snyk_research, sonarsource_research
 report_count: 12
 ---

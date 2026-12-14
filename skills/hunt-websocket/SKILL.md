@@ -1,6 +1,7 @@
 ---
 name: hunt-websocket
-description: "TRIGGER — target opens `ws://`/`wss://` connections, uses socket.io/SignalR/Phoenix Channels, or has chat/live-dashboard/trading features. SKIP — hunt-csrf for the general cross-site forged-request pattern once the specific mechanism is confirmed as CSWSH (log the WebSocket-specific handshake finding here instead); hunt-cors for HTTP-header-based cross-origin issues with no WebSocket handshake involved."
+description: "TRIGGER — target opens `ws://`/`wss://` connections, uses socket.io/SignalR/Phoenix Channels, or has chat/live-dashboard/trading features. SKIP — cases owned by hunt-csrf, hunt-cors go there."
+routing: "TRIGGER — target opens `ws://`/`wss://` connections, uses socket.io/SignalR/Phoenix Channels, or has chat/live-dashboard/trading features. SKIP — hunt-csrf for the general cross-site forged-request pattern once the specific mechanism is confirmed as CSWSH (log the WebSocket-specific handshake finding here instead); hunt-cors for HTTP-header-based cross-origin issues with no WebSocket handshake involved."
 sources: hackerone_public, portswigger_research, cve
 report_count: 11
 ---

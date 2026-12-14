@@ -1,6 +1,7 @@
 ---
 name: hunt-saml
-description: "TRIGGER — target exposes `/saml`, `/Shibboleth.sso`, `/sso/saml/`, an ADFS endpoint, or an AssertionConsumerService URL. SKIP — hunt-auth-bypass once the bypass doesn't touch SAML assertion internals (e.g. a legacy non-SSO endpoint reachable directly); hunt-ato once a SAML bug (XSW, signature stripping) is confirmed and being chained into a demonstrated takeover."
+description: "TRIGGER — target exposes `/saml`, `/Shibboleth.sso`, `/sso/saml/`, an ADFS endpoint, or an AssertionConsumerService URL. SKIP — cases owned by hunt-auth-bypass, hunt-ato go there."
+routing: "TRIGGER — target exposes `/saml`, `/Shibboleth.sso`, `/sso/saml/`, an ADFS endpoint, or an AssertionConsumerService URL. SKIP — hunt-auth-bypass once the bypass doesn't touch SAML assertion internals (e.g. a legacy non-SSO endpoint reachable directly); hunt-ato once a SAML bug (XSW, signature stripping) is confirmed and being chained into a demonstrated takeover."
 ---
 
 ## 20. SAML / SSO ATTACKS

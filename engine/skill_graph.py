@@ -154,7 +154,9 @@ def load_skills() -> dict:
         if not f.is_file():
             continue
         fm = _frontmatter(f)
-        trig, skip = _split_description(fm.get("description", ""))
+        # `routing:` holds the full TRIGGER/SKIP text since 2026-12-08 (scripts/split_skill_routing.py);
+        # `description:` is the short line the client sends the model on every call.
+        trig, skip = _split_description(fm.get("routing") or fm.get("description", ""))
         out[d.name] = {
             "name": d.name,
             "trigger": trig,

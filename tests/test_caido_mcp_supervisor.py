@@ -16,8 +16,6 @@ FIX = REPO / "tests" / "fixtures" / "caido_mcp"
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
-@unittest.skipUnless((REPO / "runtime" / "inline-gate.mjs").exists(),
-                     "runtime/ helpers (inline-gate.mjs, client.mjs) are local-only")
 class Supervisor(unittest.TestCase):
     def test_server_death_is_survived_and_logged(self):
         mem = Path(tempfile.mkdtemp())

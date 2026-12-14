@@ -1,6 +1,7 @@
 ---
 name: triage-validation
-description: "TRIGGER — before writing any report: run the 7-Question Gate and 4 pre-submission gates on a candidate finding. SKIP — report-writing once all gates pass (write the report there); security-arsenal to check the always-rejected list first if the finding looks borderline."
+description: "TRIGGER — before writing any report: run the 7-Question Gate and 4 pre-submission gates on a candidate finding. SKIP — cases owned by report-writing, security-arsenal go there."
+routing: "TRIGGER — before writing any report: run the 7-Question Gate and 4 pre-submission gates on a candidate finding. SKIP — report-writing once all gates pass (write the report there); security-arsenal to check the always-rejected list first if the finding looks borderline."
 ---
 
 # TRIAGE & VALIDATION

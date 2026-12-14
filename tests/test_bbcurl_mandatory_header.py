@@ -158,9 +158,9 @@ class ExtractUrlsOnlyFindsDestinations(unittest.TestCase):
         self.assertEqual(self.urls(["--url", "https://yolk.example/"]), ["https://yolk.example/"])
 
     def test_several_url_arguments_are_all_collected(self):
-        argv = ["-sk", "https://192.0.2.250/", "https://185.171.101.188/"]
+        argv = ["-sk", "https://192.0.2.250/", "https://192.0.2.188/"]
         self.assertEqual(self.urls(argv),
-                         ["https://192.0.2.250/", "https://185.171.101.188/"])
+                         ["https://192.0.2.250/", "https://192.0.2.188/"])
 
     def test_a_proxy_is_still_treated_as_a_destination(self):
         # -x/--proxy is deliberately NOT in the content list: curl connects to it,

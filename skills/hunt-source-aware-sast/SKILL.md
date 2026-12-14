@@ -1,6 +1,7 @@
 ---
 name: hunt-source-aware-sast
-description: "TRIGGER — `/hunt` runs with `--source-code <path>` (repository available, not just the live endpoint). Covers the coordinated static-triage baseline (semgrep + ast-grep + gitleaks/trufflehog + trivy fs) that ranks source for dynamic follow-up, plus dependency/lockfile CVE scanning (SCA) as a documented exception to the dynamic-PoC rule. SKIP — bb-local-toolkit for a single tool's install path/flags in isolation; this skill is the coordinated white-box workflow, not a tool reference. hunt-* class skills still own the actual exploitation once static triage points at a candidate."
+description: "TRIGGER — `/hunt` runs with `--source-code <path>` (repository available, not just the live endpoint)… SKIP — cases owned by bb-local-toolkit go there."
+routing: "TRIGGER — `/hunt` runs with `--source-code <path>` (repository available, not just the live endpoint). Covers the coordinated static-triage baseline (semgrep + ast-grep + gitleaks/trufflehog + trivy fs) that ranks source for dynamic follow-up, plus dependency/lockfile CVE scanning (SCA) as a documented exception to the dynamic-PoC rule. SKIP — bb-local-toolkit for a single tool's install path/flags in isolation; this skill is the coordinated white-box workflow, not a tool reference. hunt-* class skills still own the actual exploitation once static triage points at a candidate."
 sources: "ported from usestrix/strix (Apache-2.0), strix/skills/coordination/source_aware_whitebox.md + custom/source_aware_sast.md + custom/dependency_cve_scanning.md — merged and adapted for BugHunter"
 report_count: 0
 ---

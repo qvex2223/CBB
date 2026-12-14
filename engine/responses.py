@@ -78,7 +78,7 @@ SECRET_HEADER_RE = re.compile(
     # A validation / signing key is a credential too: one engagement's `...-validation-key`
     # is apex-scoped, Secure and NOT HttpOnly, and it is half of what opens that tier.
     r"[a-z0-9_-]*validation[_-]key|[a-z0-9_-]*signing[_-]key|"
-    # The `-token` suffix rule below misses the underscore spelling (`x_wbaas_token`).
+    # The `-token` suffix rule below misses the underscore spelling (`x_cdnaas_token`).
     r"[a-z0-9_-]+_tokens?|"
     # any header whose name ends in -token or -tokens is a credential by convention
     # (bm-id-token on univer.bluemart.example reached audit.jsonl verbatim before this, 2026-10-16;
@@ -147,7 +147,7 @@ _JWT_RE = re.compile(
 # header name, a `Bearer ` prefix, or a known vendor prefix (`sk-`, `ghp_`, ...), so an
 # OAuth token endpoint answering
 #     {"access_token":"eyJ...","refresh_token":"eyJ...","scope":"..."}
-# walked straight past all of them. That is how a live a third-party vendor refresh token, valid for
+# walked straight past all of them. That is how a live Atlassian refresh token, valid for
 # ~90 days, landed in hunt-memory/responses/ unmasked on 2026-10-09 while proving the
 # a fintech engagement MCP scope-inflation finding. The key survives so the shape of the response
 # is still readable; the value does not.
@@ -174,7 +174,7 @@ _TOKEN_QUERY_RE = re.compile(
 # `_TOKEN_QUERY_RE` above lists `authorization_code` but NOT the parameter the RFC actually
 # names, `code=` -- and `pwd=` was in no pattern at all. bbcurl logs its full argv into
 # hunt-memory/audit.jsonl, so an audited credentialed request wrote both one-time IDM codes
-# of the webmail1 VK Teams lane (48 hex each, `?code=` and `&code=`) plus a consumed
+# of the webmail1 social-network Teams lane (48 hex each, `?code=` and `&code=`) plus a consumed
 # paywallet oauth code and a Russian ESIA authorization code from two other engagements into
 # the log in cleartext -- 28 occurrences across two generations, found on 2026-11-13 only
 # because the lane that minted the codes reported its own exposure. Nothing was published
@@ -189,7 +189,7 @@ _TOKEN_QUERY_RE = re.compile(
 # by this rule and stays readable; the 2026-11-13 pass redacted those by exact bytes.
 # `code=` is length-gated at 10 so a country/error code (`code=ru`, `code=404`) survives,
 # which keeps a response-shape row readable; `pwd=` is masked at any length because a
-# 6-digit OTP is a credential (the VK Teams `auth/clientLogin` second leg posts one).
+# 6-digit OTP is a credential (the social-network Teams `auth/clientLogin` second leg posts one).
 _OAUTH_CODE_QUERY_RE = re.compile(
     r"(?i)(?<![A-Za-z0-9_])(code)=(?![^&;#\s\"\']*(?:cbh|qvex))([A-Za-z0-9_.\-]{10,})")
 _PWD_QUERY_RE = re.compile(

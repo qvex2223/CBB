@@ -1,7 +1,7 @@
 """Caido records every programme into ONE shared project, and nothing breaks when it is down.
 
 Operator directive 2026-11-18: one project (`bughunter`) for every programme. Before it,
-nothing chose the project, and the foodapp and 1password hunts filed into a project named
+nothing chose the project, and the foodapp and pwmanager hunts filed into a project named
 after a programme that was not being hunted. These cases run offline: Caido unreachable or
 unauthenticated must be a reported state, never an exception into a hook or a browser start.
 """
@@ -42,7 +42,7 @@ class SharedProject(unittest.TestCase):
         self.assertIn("no Caido token", r.stdout)
 
     def test_an_engagement_argument_is_accepted_and_ignored(self):
-        r = self._run("intigriti/1password", CBH_CAIDO_TOKEN="/nonexistent/token.json")
+        r = self._run("intigriti/pwmanager", CBH_CAIDO_TOKEN="/nonexistent/token.json")
         self.assertIn("want `bughunter`", r.stdout)
 
 

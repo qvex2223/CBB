@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # jadx — the CLI decompiler, wrapped because this box breaks it in two ways at once.
 #
-# Measured 2026-11-13 on the Activ APK lane, which lost its full-APK decompile to both:
+# Measured 2026-11-13 on the Brandb APK lane, which lost its full-APK decompile to both:
 #   1. `tools/jadx/bin/jadx` dies with `ERROR: JAVA_HOME is not set and no 'java' command
 #      could be found in your PATH` — there is no system JVM here, only the private JDK
 #      at `tools/jdk`, and nothing exports JAVA_HOME.
@@ -19,7 +19,7 @@
 # stays correct too.
 # Read its exit code the way jadx means it: 0 = clean, **3 = "finished with errors,
 # count: N"** (some classes failed, the rest are written — a 2026-11-13 full run of the
-# Activ APK wrote 23 293 .java files and still exited 3), 1 = fatal. Count the output
+# Brandb APK wrote 23 293 .java files and still exited 3), 1 = fatal. Count the output
 # before calling a run failed, and say in the write-up how many classes were lost.
 set -u
 JADX_HOME="${JADX_HOME:-$HOME/security-research/tools/jadx}"

@@ -292,7 +292,7 @@ class Engagement:
         """Does this program permit out-of-band (Collaborator/DNS) callbacks?
 
         Default false: the callback resolves through a third-party server, so the
-        interaction data leaves this machine. RTEAM forbids DNS exfiltration
+        interaction data leaves this machine. REDPROG forbids DNS exfiltration
         outright, and "the program never said no" is not authorization.
         """
         return self.profile.get("allow_oob") is True

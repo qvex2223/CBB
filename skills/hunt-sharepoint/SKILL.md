@@ -1,6 +1,7 @@
 ---
 name: hunt-sharepoint
-description: "TRIGGER — target shows SharePoint headers (`SPRequestGuid`, `X-MS-InvokeApp`, `MicrosoftSharePointTeamServices`) or paths (`/_layouts/15/`, `/_vti_bin/`, `/_api/`, `/_catalogs/`). SKIP — hunt-aspnet for bare Webforms/WCF surface with no SharePoint-specific paths; hunt-ntlm-info for the anonymous NTLM Type-2 leak alone, without SharePoint farm-specific enumeration."
+description: "TRIGGER — target shows SharePoint headers (`SPRequestGuid`, `X-MS-InvokeApp`, `MicrosoftSharePointTeamServices`) or paths (`/_layouts/15/`, `/_vti_bin/`, `/_api/`, `/_catalogs/`). SKIP — cases owned by hunt-aspnet, hunt-ntlm-info go there."
+routing: "TRIGGER — target shows SharePoint headers (`SPRequestGuid`, `X-MS-InvokeApp`, `MicrosoftSharePointTeamServices`) or paths (`/_layouts/15/`, `/_vti_bin/`, `/_api/`, `/_catalogs/`). SKIP — hunt-aspnet for bare Webforms/WCF surface with no SharePoint-specific paths; hunt-ntlm-info for the anonymous NTLM Type-2 leak alone, without SharePoint farm-specific enumeration."
 sources: github, authorized-engagement
 report_count: 1
 ---

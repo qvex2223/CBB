@@ -1,6 +1,7 @@
 ---
 name: hunt-dom
-description: "TRIGGER — the bug needs no server round-trip: HTML/attribute injection that could overwrite a JS global (DOM Clobbering), a `message` event listener with no origin check, a Service Worker intercepting same-origin requests, or CSS-selector-based attribute exfiltration. SKIP — hunt-xss for server-reflected/stored injection that then runs in the DOM; hunt-cors for postMessage-adjacent issues that are actually CORS-header-based rather than the listener itself."
+description: "TRIGGER — the bug needs no server round-trip: HTML/attribute injection that could overwrite a JS global (DOM Clobbering), a `message` event listener with no origin check… SKIP — cases owned by hunt-xss, hunt-cors go there."
+routing: "TRIGGER — the bug needs no server round-trip: HTML/attribute injection that could overwrite a JS global (DOM Clobbering), a `message` event listener with no origin check, a Service Worker intercepting same-origin requests, or CSS-selector-based attribute exfiltration. SKIP — hunt-xss for server-reflected/stored injection that then runs in the DOM; hunt-cors for postMessage-adjacent issues that are actually CORS-header-based rather than the listener itself."
 sources: portswigger_research, hackerone_public, github_security_advisories
 report_count: 17
 ---

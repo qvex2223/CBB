@@ -60,7 +60,7 @@ class Provisioning(Base):
     def test_provisioning_preserves_accounts_handed_over_by_the_operator(self):
         """`cbh identity new` must never delete engine/accounts.py's registry.
 
-        Regression: on 2026-11-26 a provisioning run on social1 rewrote
+        Regression: on 2026-11-26 a provisioning run on social_sn rewrote
         identity.json with only the new record and wiped the operator's
         logged-in accounts (vk0/vk1/vk0b) plus `browser_account`.
         """

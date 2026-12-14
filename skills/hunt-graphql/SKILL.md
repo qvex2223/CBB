@@ -1,6 +1,7 @@
 ---
 name: hunt-graphql
-description: "TRIGGER — target exposes a `/graphql` endpoint or Apollo/Relay client code; testing `node()`/global-ID resolvers, batch queries, or mutation-level authorization. SKIP — hunt-idor for REST-style object-reference bugs with no GraphQL layer; hunt-sqli/hunt-nosqli once a resolver argument reaches a raw DB query — the root cause is the injection class, not GraphQL authz."
+description: "TRIGGER — target exposes a `/graphql` endpoint or Apollo/Relay client code; testing `node()`/global-ID resolvers, batch queries, or mutation-level authorization. SKIP — cases owned by hunt-idor, hunt-sqli, hunt-nosqli go there."
+routing: "TRIGGER — target exposes a `/graphql` endpoint or Apollo/Relay client code; testing `node()`/global-ID resolvers, batch queries, or mutation-level authorization. SKIP — hunt-idor for REST-style object-reference bugs with no GraphQL layer; hunt-sqli/hunt-nosqli once a resolver argument reaches a raw DB query — the root cause is the injection class, not GraphQL authz."
 sources: hackerone_public, github, gitlab_security
 report_count: 12
 ---

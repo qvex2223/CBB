@@ -209,7 +209,7 @@ SLUG_RE = re.compile(r"`([^`]+)`")
 # `(?<!un)authenticated`: `indoit-unauthenticated-render` matched `authenticated` and was
 # briefed as REGISTER FIRST — the slug says the opposite, it needs NO account. `-jar` is gone
 # from this table: a cookie jar is the artefact of a session, and the session slug that a
-# registration could actually produce is the one worth naming (`wbaas-solved-jar-on-dev` is
+# registration could actually produce is the one worth naming (`cdnaas-solved-jar-on-dev` is
 # obtained by solving a challenge, not by registering).
 ACCOUNT_SLUG_RE = re.compile(r"(session|account|login|(?<!un)authenticated|identity|cabinet|"
                              r"bearer|signed-in|logged-in)", re.I)
@@ -224,7 +224,7 @@ FOREIGN_CRED_RE = re.compile(r"(another|other-user|other_user|victim|someone|for
 OWN_OBJECT_RE = re.compile(r"(own[-_ ]account|own[-_ ]profile|on[-_ ]our[-_ ]account)", re.I)
 # Tokens that carry NO qualification beyond "a logged-in session on this target". A slug built
 # only from these plus the engagement's own name (`sn-account-session`) is asking for a plain
-# session, not for a role we would have to register for. Measured 2026-11-26 on social1:
+# session, not for a role we would have to register for. Measured 2026-11-26 on social_sn:
 # `sn-account-session` names no ROLE_WORD, so `_account_need` returned it as unmet, and ~400
 # lead files declaring it were printed REGISTER FIRST while the engagement held three live
 # sessions. Three consecutive lanes were spent discovering the item was already measured.
@@ -236,8 +236,8 @@ GENERIC_SESSION_WORDS = frozenset({
 
 
 def _eng_tokens(eng: Path) -> frozenset[str]:
-    """Name tokens of the engagement itself, e.g. `standoff365/social1` -> {standoff365,
-    social, sn}. A slug may name its own target without that counting as a qualifier."""
+    """Name tokens of the engagement itself, e.g. `standoff365/social_sn` -> {standoff365,
+    social, vk}. A slug may name its own target without that counting as a qualifier."""
     toks: set[str] = set()
     for part in eng.parts[-2:]:
         for t in re.split(r"[^a-z0-9]+", part.lower()):
@@ -274,6 +274,10 @@ CLASS_WORDS = [  # (regex on name + title + `gives`, class key in reward_by_clas
     # an account we do not own. `invite-token` is deliberately NOT a token here — it collides
     # with ordinary invite leads.
     (r"token-purpose|magic-link|state-token", "ato"),
+    # SSO/OIDC invariant breaks: an unverified address that comes back verified, a token
+    # proxy that adds the client secret, a decision that outlives `exp`. Tokens that cannot
+    # mean anything else only; an item that is this class declares `**Class:** identity-claim`.
+    (r"identity-claim|email[-_]?verified", "ato"),
     # A parameter the SERVER put in its own redirect and then trusted is an authorization
     # failure (CVE-2026-123009), not an open redirect. But an INFERENCE token must be
     # unambiguous, and the bare `redirect-param` was not: measured on the replay 2026-11-17, an
@@ -298,6 +302,8 @@ DEFAULT_WEIGHTS = {"rce": 1_000_000, "sqli": 600_000, "ato": 600_000, "ssrf": 50
                    "info-leak": 10_000, "other": 50_000,
                    # CVE-2026-114607: a session for an account we do not own, no interaction.
                    "token-purpose": 600_000,
+                   # SSO/OIDC invariants: a session or token we should not hold.
+                   "identity-claim": 600_000,
                    # CVE-2026-123009: reads and writes on an object the caller cannot reach.
                    "redirect-param": 300_000,
                    # `secret` is routable through skill_map.CLASS_SKILL and had no band, so
@@ -447,7 +453,7 @@ def _account_need(slugs: list[str], held: set[str],
             # The exception is a slug with no qualifier at all beyond the account words and
             # the engagement's own name: `sn-account-session` means "a logged-in social-network user",
             # which a held session satisfies by definition. A slug keeping any other token
-            # (`esia-state-value`, `wbaas-solved-jar`) still reads as unmet, because the
+            # (`esia-state-value`, `cdnaas-solved-jar`) still reads as unmet, because the
             # engagement cannot show it holds a credential it had to qualify.
             rest = {t for t in re.split(r"[^a-z0-9]+", s.lower()) if t}
             rest -= GENERIC_SESSION_WORDS

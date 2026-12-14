@@ -3,7 +3,7 @@
 Why these exist: `_TOKEN_QUERY_RE` lists `authorization_code` but NOT the parameter the
 RFC actually names, `code=`, and `pwd=` was in no pattern at all. `bbcurl` logs its full
 argv into `hunt-memory/audit.jsonl`, so an audited credentialed request wrote both
-one-time IDM codes of the webmail1 VK Teams lane (48 hex each) plus a consumed paywallet
+one-time IDM codes of the webmail1 social-network Teams lane (48 hex each) plus a consumed paywallet
 oauth code and a Russian ESIA authorization code from two other engagements into the log
 in cleartext — 28 occurrences across two generations, found on 2026-11-13 only because
 the lane that minted the codes reported its own exposure. Nothing was published
@@ -59,7 +59,7 @@ class TestOAuthCodeScrub(unittest.TestCase):
             self.assertIn(f"code={value}", out)
 
     def test_pwd_is_masked_at_any_length(self):
-        # The VK Teams auth/clientLogin second leg posts a 6-digit OTP as pwd=.
+        # The social-network Teams auth/clientLogin second leg posts a 6-digit OTP as pwd=.
         for value in ("483921", "notarealpassword", "a"):
             out = scrub_text(f"pwd={value}")
             self.assertEqual(out, f"pwd={REDACTED}")

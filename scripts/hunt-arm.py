@@ -286,7 +286,7 @@ engine/scope.py. Harness or classifier denials are respected, never routed aroun
    dispatched only when as many lanes are running as there are briefs.
    NEVER hand the turn back when a lane lands: re-run `cbh autohunt` and dispatch the next
    wave yourself. Reporting and waiting for permission is how a hunt stalls — measured
-   2026-11-18 on intigriti/1password, two stalls, 17 minutes the first time, on a client
+   2026-11-18 on intigriti/pwmanager, two stalls, 17 minutes the first time, on a client
    whose `Stop gate:` line said KEEP HUNTING both times.
    `/remember` as each result lands, never at the end of the batch.
 3. Requests go through `CBH_PROJECT=<name> bbcurl` (scope + pacing + mandatory headers

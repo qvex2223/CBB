@@ -1,6 +1,7 @@
 ---
 name: hunt-laravel
-description: "TRIGGER — target fingerprints as Laravel (`X-Powered-By`, `laravel_session` cookie, `/storage/` paths, Blade error pages). Covers APP_DEBUG stack-trace/env leaks, Telescope/Horizon dashboards, Ignition RCE, signed-URL tampering, Eloquent mass assignment. SKIP — hunt-deserialization for the general PHP-object-injection primitive once it's not Laravel-cookie-specific; hunt-api-misconfig for mass-assignment findings on non-Laravel/generic ORMs."
+description: "TRIGGER — target fingerprints as Laravel (`X-Powered-By`, `laravel_session` cookie, `/storage/` paths, Blade error pages)… SKIP — cases owned by hunt-deserialization, hunt-api-misconfig go there."
+routing: "TRIGGER — target fingerprints as Laravel (`X-Powered-By`, `laravel_session` cookie, `/storage/` paths, Blade error pages). Covers APP_DEBUG stack-trace/env leaks, Telescope/Horizon dashboards, Ignition RCE, signed-URL tampering, Eloquent mass assignment. SKIP — hunt-deserialization for the general PHP-object-injection primitive once it's not Laravel-cookie-specific; hunt-api-misconfig for mass-assignment findings on non-Laravel/generic ORMs."
 sources: hackerone_public, cve_database
 report_count: 14
 ---

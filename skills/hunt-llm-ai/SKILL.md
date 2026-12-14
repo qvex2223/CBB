@@ -1,6 +1,7 @@
 ---
 name: hunt-llm-ai
-description: "TRIGGER — target has an LLM-backed feature — chatbot, RAG/summarizer, agentic copilot, MCP tool integration, or any endpoint that runs a document/webpage/email through a model. SKIP — hunt-graphql/hunt-api-misconfig for the underlying API authz once an 'IDOR-via-AI' cross-tenant leak turns out to be a plain object-reference bug wearing an AI-feature costume. Confabulation (the model just being wrong) is never itself a finding."
+description: "TRIGGER — target has an LLM-backed feature — chatbot, RAG/summarizer, agentic copilot, MCP tool integration, or any endpoint that runs a document/webpage/email through a model. SKIP — cases owned by hunt-graphql, hunt-api-misconfig go there."
+routing: "TRIGGER — target has an LLM-backed feature — chatbot, RAG/summarizer, agentic copilot, MCP tool integration, or any endpoint that runs a document/webpage/email through a model. SKIP — hunt-graphql/hunt-api-misconfig for the underlying API authz once an 'IDOR-via-AI' cross-tenant leak turns out to be a plain object-reference bug wearing an AI-feature costume. Confabulation (the model just being wrong) is never itself a finding."
 sources: owasp_genai_2025_2026, portswigger_research, embracethered_research, hackerone_public
 report_count: 0
 ---

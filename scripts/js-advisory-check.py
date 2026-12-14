@@ -2,7 +2,7 @@
 """js-advisory-check.py — advisories for a JS/npm (or any OSV ecosystem) package version.
 
 WHY THIS EXISTS. `scripts/refresh-cve-index.py` populates `docs/cve-coverage.md` from **CISA KEV
-only**, scoped to Apache/a third-party vendor/GitLab/Jenkins/SharePoint-Exchange/WebLogic/ColdFusion/
+only**, scoped to Apache/Atlassian/GitLab/Jenkins/SharePoint-Exchange/WebLogic/ColdFusion/
 WordPress/Drupal/Joomla. A Next.js / Node / npm advisory therefore *cannot* appear in it, and
 neither can it appear in a project's `recon/cve-ledger.jsonl`. An empty result there is a blind
 spot, not a negative — and on Acmeshop (2026-11-05) that blind spot hid seven in-range

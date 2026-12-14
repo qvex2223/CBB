@@ -1,6 +1,7 @@
 ---
 name: hunt-file-upload
-description: "TRIGGER — any `/upload`, `/avatar`, `/profile-picture`, `/attachment`, or `/import` endpoint accepts a file. SKIP — hunt-xxe once the uploaded format is XML-based (DOCX/PPTX/SVG-with-XXE) and the exploit path is XML parsing rather than extension/content-type bypass; hunt-ssti if the uploaded file is a server-side template that gets rendered, not stored/executed as a plain file."
+description: "TRIGGER — any `/upload`, `/avatar`, `/profile-picture`, `/attachment`, or `/import` endpoint accepts a file. SKIP — cases owned by hunt-xxe, hunt-ssti go there."
+routing: "TRIGGER — any `/upload`, `/avatar`, `/profile-picture`, `/attachment`, or `/import` endpoint accepts a file. SKIP — hunt-xxe once the uploaded format is XML-based (DOCX/PPTX/SVG-with-XXE) and the exploit path is XML parsing rather than extension/content-type bypass; hunt-ssti if the uploaded file is a server-side template that gets rendered, not stored/executed as a plain file."
 ---
 
 ## 9. FILE UPLOAD

@@ -1,7 +1,7 @@
 """The no-Stop-hook wave protocol (2026-11-18).
 
 An advisory is not a mechanism. `cbh autohunt` printed "continuing is YOUR obligation" on every
-wave of the intigriti/1password hunt on 2026-11-18, and the session still handed the turn back to
+wave of the intigriti/pwmanager hunt on 2026-11-18, and the session still handed the turn back to
 the operator after each single lane — twice, 17 minutes idle the first time. A client with no Stop
 hook gets nothing else, so the three things that actually stall it are numbered in the wave
 itself: dispatch width, the spawn flake, and the hand-back.

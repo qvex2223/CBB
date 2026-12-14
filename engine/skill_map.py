@@ -25,6 +25,9 @@ CLASS_SKILL = {
     # so a `**Class:** redirect-param` line would be silently dropped without this entry.
     "redirect-param": ["hunt-idor", "api-recon"],
     "token-purpose": ["hunt-oauth", "hunt-session"],
+    # SSO/OIDC invariant breaks (vectors.CATALOG["identity-claim"]); hunt-auth0 owns the
+    # tenant-configuration half of the same class.
+    "identity-claim": ["hunt-oauth", "hunt-auth0"],
     "lfi": ["hunt-lfi"], "ssti": ["hunt-ssti"], "rce": ["hunt-rce"], "xxe": ["hunt-xxe"],
     "auth-bypass": ["hunt-auth-bypass", "hunt-session"], "llm-ai": ["hunt-llm-ai"],
     "saml": ["hunt-saml"], "oauth": ["hunt-oauth"], "mfa": ["hunt-mfa-bypass"],

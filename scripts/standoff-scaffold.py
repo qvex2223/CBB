@@ -90,7 +90,7 @@ def build(md_path, force):
 
     open(os.path.join(dst, "scope.md"), "w", encoding="utf-8").write(
         f"> normalized {today} from `{os.path.basename(md_path)}` · "
-        f"платформа: Standoff 365 · выплаты нерезиденту: Konsol (Foreign citizen), ₽, НДФЛ РФ удерживают\n"
+        f"платформа: Standoff 365 · выплаты нерезиденту: Ledger (Foreign citizen), ₽, НДФЛ РФ удерживают\n"
         f"{banner}\n" + text + "\n")
 
     program = {
@@ -99,7 +99,7 @@ def build(md_path, force):
         "program_url": f"https://bugbounty.standoff365.com/programs/{slug}/",
         "generated": today,
         "nonresident": nonresident, "nonresident_source": nr_src,
-        "payout_nonresident": "Konsol (Foreign citizen flow), RUB, RF NDFL withheld",
+        "payout_nonresident": "Ledger (Foreign citizen flow), RUB, RF NDFL withheld",
         "pick_2026_10_12": PICKS.get(slug),
         "active_project": act,
         "source_md": os.path.basename(md_path),

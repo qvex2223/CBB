@@ -1,6 +1,7 @@
 ---
 name: bb-methodology
-description: "TRIGGER — start of any hunting session; switching targets; feeling lost about what to do next; asking 'what should I do next' or 'where am I in the process'. Master orchestrator: 5-phase workflow plus critical-thinking framework, routes to hunt-* skills by phase. SKIP — once the vuln class is already identified (e.g. Host header reflects into a JS src URL) load the matching hunt-* skill directly instead of the orchestrator; don't keep this loaded once routing is done, it costs context with no further value."
+description: "TRIGGER — start of any hunting session; switching targets; feeling lost about what to do next… SKIP — once the vuln class is already identified."
+routing: "TRIGGER — start of any hunting session; switching targets; feeling lost about what to do next; asking 'what should I do next' or 'where am I in the process'. Master orchestrator: 5-phase workflow plus critical-thinking framework, routes to hunt-* skills by phase. SKIP — once the vuln class is already identified (e.g. Host header reflects into a JS src URL) load the matching hunt-* skill directly instead of the orchestrator; don't keep this loaded once routing is done, it costs context with no further value."
 ---
 
 # Bug Bounty Methodology: Workflow + Mindset

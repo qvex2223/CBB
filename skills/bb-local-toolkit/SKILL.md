@@ -1,6 +1,7 @@
 ---
 name: bb-local-toolkit
-description: "TRIGGER — need the exact local binary path, install command, venv activate line, or wordlist location for a tool already decided on (ffuf, httpx, subfinder, katana, gau, bbcurl, cbh, Caido MCP, SecLists, …), or need to know whether a tool is installed here at all before writing a command around it. SKIP — bug-bounty when the question is 'what should I test' (bug-class routing), not 'where is the tool on disk'; web2-recon when the ask is the recon pipeline sequence itself rather than one tool's path."
+description: "TRIGGER — need the exact local binary path, install command, venv activate line, or wordlist location for a tool already decided on (ffuf, httpx, subfinder, katana, gau, bbcurl… SKIP — cases owned by bug-bounty, web2-recon go there."
+routing: "TRIGGER — need the exact local binary path, install command, venv activate line, or wordlist location for a tool already decided on (ffuf, httpx, subfinder, katana, gau, bbcurl, cbh, Caido MCP, SecLists, …), or need to know whether a tool is installed here at all before writing a command around it. SKIP — bug-bounty when the question is 'what should I test' (bug-class routing), not 'where is the tool on disk'; web2-recon when the ask is the recon pipeline sequence itself rather than one tool's path."
 ---
 
 # Local toolkit — what is on this machine, and what policy still forbids
@@ -63,7 +64,7 @@ and it is the reason this file lists absence as loudly as presence.
 | `dalfox` | `~/.local/bin/dalfox` | Same rule. A single confirmed injection point, never a crawl. |
 | `nomore403` | `~/.local/bin/nomore403` | One invocation is **dozens of requests at one path**, and it does not go through `bbcurl` — so it carries no pacing and no audit row. Point it at a single confirmed 403, never a list, and expect the hunt-nudge gate to ask for `hunt-auth-bypass` first. |
 | `katana` | `~/.local/bin/katana` | Disabled inside an engagement unless `profile.json` sets `allow_bulk_tools: true`; when enabled it takes concurrency and rate from that profile, not from its own defaults. |
-| `interactsh-client` | `~/.local/bin/interactsh-client` | The OOB channel resolves through a **public third-party server**, so callback data leaves this machine. **Forbidden outright on `*.rteam.kz`.** Elsewhere it needs `"allow_oob": true` in the engagement's `profile.json`. |
+| `interactsh-client` | `~/.local/bin/interactsh-client` | The OOB channel resolves through a **public third-party server**, so callback data leaves this machine. **Forbidden outright on `*.redprog.example`.** Elsewhere it needs `"allow_oob": true` in the engagement's `profile.json`. |
 | `notify` | `~/.local/bin/notify` | Reaches an external chat/webhook, so it **publishes** whatever it is piped. Findings text only, never response bodies or subscriber identity. The one tool here that can reach the operator mid-run, which matters because continuous mode means nobody is watching the terminal. |
 
 ## Not installed — use the substitute, do not write the command

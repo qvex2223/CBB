@@ -1,6 +1,7 @@
 ---
 name: hunt-session
-description: "TRIGGER — testing login/logout/password-change/email-change for session regeneration, invalidation, or JWT-as-session expiry/revocation; comparing two real sessions (attacker + victim). SKIP — hunt-csrf for forged-request issues with no session-lifecycle component; hunt-mfa-bypass for MFA-step-specific session gaps (post-MFA state reachable without completing the challenge)."
+description: "TRIGGER — testing login/logout/password-change/email-change for session regeneration, invalidation, or JWT-as-session expiry/revocation… SKIP — cases owned by hunt-csrf, hunt-mfa-bypass go there."
+routing: "TRIGGER — testing login/logout/password-change/email-change for session regeneration, invalidation, or JWT-as-session expiry/revocation; comparing two real sessions (attacker + victim). SKIP — hunt-csrf for forged-request issues with no session-lifecycle component; hunt-mfa-bypass for MFA-step-specific session gaps (post-MFA state reachable without completing the challenge)."
 sources: hackerone_public, portswigger_research, owasp_wstg
 report_count: 18
 ---

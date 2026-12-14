@@ -433,7 +433,7 @@ class CredentialScrubbing(unittest.TestCase):
 
         The header/prefix/Bearer patterns never matched a bare JSON key, so
         {"access_token": "...", "refresh_token": "..."} went to disk intact. A live
-        a third-party vendor refresh token (~90 day lifetime) reached hunt-memory/responses/ that
+        Atlassian refresh token (~90 day lifetime) reached hunt-memory/responses/ that
         way on 2026-10-09. The `scope` value must survive - on that finding it IS the
         evidence.
         """

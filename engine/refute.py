@@ -153,17 +153,42 @@ def _swap(value, attack: str, control: str):
     return value
 
 
-def _exploit_step_index(steps: List[Dict]) -> Optional[int]:
-    """Which step is the attack: the last one that is neither setup nor verification."""
+def _exploit_step_indices(steps: List[Dict], attack: str = "") -> List[int]:
+    """Which steps ARE the attack — plural, because a differential has more than one.
+
+    Measured 2026-12-02: on a claim whose impact IS a byte-count differential between two
+    arms (`…-unprovisioned-id-answers-48-bytes` vs `…-provisioned-id-answers-51-bytes`),
+    picking only the LAST non-setup/non-verify step deleted one arm and RETAINED the oracle
+    itself, so 6 of 7 steps matched and `exploit-removed` passed BY CONSTRUCTION, printing a
+    vacuous KILLED on a live primitive with perfectly clean artifact mtimes. On a
+    differential, BOTH arms are the exploit.
+
+    So: every candidate step that carries the claim's own declared load-bearing `attack`
+    value is the attack. The declaration is what makes this answerable — `refute.attack` is
+    required of a spec, and the value must be load-bearing. With no declaration, or no
+    candidate carrying it, fall back to the previous behaviour (the last candidate) so a
+    spec that predates this rule keeps the verdict it had.
+    """
     candidates = []
     for i, st in enumerate(steps):
         name = str(st.get("name", "")).lower()
         if _names_step(name, SETUP_NAMES) or _names_step(name, VERIFY_NAMES):
             continue
         candidates.append(i)
-    if candidates:
-        return candidates[-1]
-    return None
+    if not candidates:
+        return []
+    if attack:
+        carrying = [i for i in candidates
+                    if attack in json.dumps(steps[i], ensure_ascii=False)]
+        if len(carrying) > 1:
+            return carrying
+    return [candidates[-1]]
+
+
+def _exploit_step_index(steps: List[Dict]) -> Optional[int]:
+    """Back-compatible single-index form; callers that grade a differential use the plural."""
+    idx = _exploit_step_indices(steps)
+    return idx[-1] if idx else None
 
 
 def build_controls(spec: Dict) -> List[Dict]:
@@ -175,12 +200,23 @@ def build_controls(spec: Dict) -> List[Dict]:
 
     # ---- credentials removed
     if steps:
+        # TOKEN boundaries, not substrings — `_names_step` exists for exactly this and this
+        # control was not using it. Measured 2026-12-02: `auth` matched *preauth* in
+        # `attack-preauth-read-of-the-organisation-appointment-dictionary`, so
+        # `credentials-removed` DELETED THE ATTACK STEP and fired only the walled sibling,
+        # which answered 401 as recorded and scored the control PASS by construction. On a
+        # pre-auth claim that control is vacuous anyway; dropping the attack made it invisible.
         kept = [st for st in steps
-                if not any(h in str(st.get("name", "")).lower() for h in ("login", "auth", "signin", "sign-in"))]
+                if not _names_step(str(st.get("name", "")).lower(),
+                                   ("login", "auth", "signin", "sign-in"))]
         naked = dict(spec)
         naked["steps"] = [dict(st, headers=_strip_auth(st.get("headers"))) for st in kept]
         naked["headers"] = _strip_auth(spec.get("headers"))
-        had_auth = any(st.get("headers") != n.get("headers")
+        # Compare NORMALISED header maps: `_strip_auth(None)` returns `{}`, and `{} != None`
+        # is true for every step that carries no headers at all, which marked this control
+        # runnable on specs with no credential anywhere (measured 2026-12-01 on
+        # tbank/autoru's antibot primitive: a 2-step, credential-free spec).
+        had_auth = any((st.get("headers") or {}) != (n.get("headers") or {})
                        for st, n in zip(kept, naked["steps"])) or len(kept) != len(steps)
     else:
         naked = dict(spec, headers=_strip_auth(spec.get("headers")))
@@ -230,19 +266,43 @@ def build_controls(spec: Dict) -> List[Dict]:
     })
 
     # ---- the chain without its exploit step
-    idx = _exploit_step_index(steps) if steps else None
+    # PLURAL: on a differential claim both arms are the exploit, and deleting only one leaves
+    # the oracle standing (2026-12-02). `attack` is the claim's own declared load-bearing value.
+    idxs = _exploit_step_indices(steps, attack) if steps else []
+    idx = idxs[-1] if idxs else None
+    # "the verification still passes with the exploit step deleted" is only a claim about
+    # anything if a VERIFICATION step is left to judge. Without one, the surviving steps are
+    # whatever the spec happened to list - typically the author's own NEGATIVE CONTROL, whose
+    # `expect` passes by construction - and this control then prints a vacuous KILLED.
+    # Measured 2026-12-01 on tbank/autoru: a 2-step spec named `arm` + `control` had its
+    # `arm` deleted, left the control standing, and scored its by-construction PASS as the
+    # kill. Guessing which of two unnamed steps verifies the finding is not something this
+    # tool gets to do, so it skips and says what to add.
+    removed = set(idxs)
+    verify_left = any(
+        _names_step(str(st.get("name", "")).lower(), VERIFY_NAMES)
+        for i, st in enumerate(steps) if i not in removed
+    ) if removed else False
+    # Deleting EVERY non-setup/non-verify step leaves nothing but setup and the read-back, so
+    # there is no chain left to re-run and the control is not a measurement. Require a step to
+    # survive that is not part of the removal.
+    can_remove = bool(removed) and len(steps) > len(removed) and verify_left
     trimmed = dict(spec)
-    if idx is not None and len(steps) > 1:
-        trimmed["steps"] = [st for i, st in enumerate(steps) if i != idx]
-        trimmed["note"] = (f"REFUTE control: chain re-run with the exploit step "
-                           f"({steps[idx].get('name') or idx}) deleted")
+    if can_remove:
+        trimmed["steps"] = [st for i, st in enumerate(steps) if i not in removed]
+        names = ", ".join(str(steps[i].get("name") or i) for i in sorted(removed))
+        trimmed["note"] = (f"REFUTE control: chain re-run with the exploit step"
+                           f"{'s' if len(removed) > 1 else ''} ({names}) deleted")
     out.append({
         "name": "exploit-removed",
         "spec": trimmed,
-        "runnable": idx is not None and len(steps) > 1,
-        "skip_reason": None if (idx is not None and len(steps) > 1) else
-            "single-request PoC (or a chain with no identifiable exploit step): there is no "
-            "step to remove. A `steps` chain with login/exploit/verify makes this control work",
+        "runnable": can_remove,
+        "skip_reason": None if can_remove else
+            "single-request PoC, a chain with no identifiable exploit step, or a chain with no "
+            "step NAMED as the verification (" + "/".join(VERIFY_NAMES) + "): deleting a step "
+            "only refutes something when a read-back is left to judge, or the control scores "
+            "its own negative arm as the kill. A `steps` chain with login/exploit/verify names "
+            "makes this control work",
         "pass_means": KILLED,
         "pass_text": "the verification still passes with the exploit step deleted, so the "
                      "state the finding claims to have caused was already there",
@@ -293,18 +353,41 @@ def fire(control: Dict, outdir: Path, scope_md: Optional[Path]) -> Dict:
     cmd = [sys.executable, str(ENGINE / "poc_runtime.py"), str(spec_path)]
     if scope_md and scope_md.is_file():
         cmd += ["--md", str(scope_md)]
+    # The spec we just wrote is the freshness floor: an artifact older than it belongs to an
+    # EARLIER arm, not to this run. Session 2026-12-02 measured the failure this guards against --
+    # an arm that could not even be built (`BLOCKED ... unresolved {{wl1}}/{{wl2}}`, "Nothing was
+    # sent.", zero requests) was scored `PASS` off a stale `.result.json` on disk, which printed a
+    # vacuous KILLED on a live finding. Use the spec's own mtime, not wall clock: same filesystem,
+    # no clock-skew term.
+    spec_mtime = spec_path.stat().st_mtime
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     artifact = spec_path.with_name(spec_path.stem + ".result.json")
     verdict = "ERROR"
+    stale = False
+    fresh = False
     if artifact.is_file():
         try:
-            verdict = json.loads(artifact.read_text(encoding="utf-8")).get("final_verdict", "ERROR")
-        except (OSError, ValueError):
-            pass
-    return {"name": control["name"], "verdict": verdict, "spec": str(spec_path),
-            "artifact": str(artifact) if artifact.is_file() else None,
-            "pass_means": control["pass_means"], "pass_text": control["pass_text"],
-            "stdout_tail": (proc.stdout or proc.stderr or "").strip().splitlines()[-3:]}
+            fresh = artifact.stat().st_mtime >= spec_mtime
+        except OSError:
+            fresh = False
+        stale = not fresh
+        if fresh:
+            try:
+                verdict = json.loads(artifact.read_text(encoding="utf-8")).get("final_verdict",
+                                                                               "ERROR")
+            except (OSError, ValueError):
+                pass
+    row = {"name": control["name"], "verdict": verdict, "spec": str(spec_path),
+           "artifact": str(artifact) if fresh else None,
+           "pass_means": control["pass_means"], "pass_text": control["pass_text"],
+           "stdout_tail": (proc.stdout or proc.stderr or "").strip().splitlines()[-3:]}
+    # Say WHY a row is ERROR, so a reader does not have to re-derive it from the tail.
+    if verdict == "ERROR":
+        row["error_reason"] = ("stale artifact ignored (predates this run's spec): "
+                               + str(artifact)) if stale else (
+            "no artifact written" if not artifact.is_file() else "artifact unreadable")
+        row["returncode"] = proc.returncode
+    return row
 
 
 def _decisive_fields(corpus) -> list:
@@ -569,8 +652,27 @@ def judge(results: List[Dict], skipped: List[Dict], corpus: Optional[Dict],
     elif misframe:
         verdict, why = MISFRAMED, misframe[0]["pass_text"]
     elif results:
-        verdict, why = SURVIVED, (f"{len(results)} control(s) fired and none of them passed: "
-                                  "the finding's mechanism is the best explanation left")
+        # Count only arms that actually PRODUCED A VERDICT. `len(results)` counted every arm
+        # ATTEMPTED, so an arm that errored and sent nothing was reported as a control that
+        # fired: measured 2026-12-02, a SURVIVED read "3 control(s) fired" when two did and
+        # the third was unrunnable. A SURVIVED resting on fewer controls than it attempted
+        # must say so, because that gap is exactly what a triager would otherwise not see.
+        graded = [r for r in results if r["verdict"] != "ERROR"]
+        errored = [r for r in results if r["verdict"] == "ERROR"]
+        if graded:
+            why = (f"{len(graded)} control(s) fired and none of them passed: "
+                   "the finding's mechanism is the best explanation left")
+            if errored:
+                why += ("; " + str(len(errored)) + " control(s) could NOT be fired and are "
+                        "UNMEASURED, not passed (" +
+                        ", ".join(str(r.get("name")) for r in errored) + ")")
+            verdict = SURVIVED
+        else:
+            verdict = INCOMPLETE
+            why = ("no control produced a verdict: " + str(len(errored)) +
+                   " arm(s) errored and sent nothing (" +
+                   ", ".join(str(r.get("name")) for r in errored) +
+                   "), so nothing has been measured either way")
     else:
         verdict, why = INCOMPLETE, "no control could be built from this spec"
     _dec = _decisive_fields(corpus)

@@ -56,7 +56,7 @@ from trying to launch a browser on a box with no display.
 **One Caido project for every programme: `bughunter`** (operator directive 2026-11-18). The
 per-engagement rule that stood here was never enforced: on 2026-11-18 the instance held
 `standoff365-acmeshop` and `standoff365-ledger`, acmeshop was current, and the foodapp and
-1password hunts had filed into it. Both were deleted and `bughunter` created; the free licence
+pwmanager hunts had filed into it. Both were deleted and `bughunter` created; the free licence
 holds two projects (`createProject` answered `PermissionDeniedUserError` until one was deleted).
 `engine/caido_project.py --ensure` re-selects it, and `runtime/playwright-mcp.mjs`, `cbh
 hunt-start` and the hunt-arm hook call it. Do not create or select another project.

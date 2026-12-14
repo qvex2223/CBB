@@ -1,6 +1,7 @@
 ---
 name: poc-runtime
-description: "TRIGGER — a manual curl/browser PoC just confirmed a candidate finding and Q1/Q6 of the 7-Question Gate need a captured, re-playable artifact instead of a remembered response; before /validate on anything status-code- or body-content-dependent. SKIP — triage-validation for the gate questions themselves (this only produces the evidence one of them needs); evidence-hygiene once the artifact needs screenshot/HAR redaction rather than a raw HTTP capture; hunt-race-condition or hunt-brute-force once the goal is genuinely concurrent/high-volume requests, not single-shot validation."
+description: "TRIGGER — a manual curl/browser PoC just confirmed a candidate finding and Q1/Q6 of the 7-Question Gate need a captured, re-playable artifact instead of a remembered response… SKIP — cases owned by triage-validation, evidence-hygiene, hunt-race-condition, hunt-brute-force go there."
+routing: "TRIGGER — a manual curl/browser PoC just confirmed a candidate finding and Q1/Q6 of the 7-Question Gate need a captured, re-playable artifact instead of a remembered response; before /validate on anything status-code- or body-content-dependent. SKIP — triage-validation for the gate questions themselves (this only produces the evidence one of them needs); evidence-hygiene once the artifact needs screenshot/HAR redaction rather than a raw HTTP capture; hunt-race-condition or hunt-brute-force once the goal is genuinely concurrent/high-volume requests, not single-shot validation."
 ---
 
 # POC RUNTIME — deterministic single-shot exploit validation

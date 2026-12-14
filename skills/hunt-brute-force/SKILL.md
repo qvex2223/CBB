@@ -1,6 +1,7 @@
 ---
 name: hunt-brute-force
-description: "TRIGGER — a login/OTP/2FA/password-reset-token field shows no visible lockout; error-string, status-code, or timing differences distinguish valid from invalid usernames; X-Forwarded-For or a similar header is accepted for per-IP rate limiting. SKIP — hunt-mfa-bypass when the OTP entropy/rate-limit gap chains specifically into an MFA-bypass-to-ATO path rather than standalone brute-force; hunt-race-condition when the exploit needs concurrent requests rather than raw high-volume guessing."
+description: "TRIGGER — a login/OTP/2FA/password-reset-token field shows no visible lockout; error-string, status-code, or timing differences distinguish valid from invalid usernames… SKIP — cases owned by hunt-mfa-bypass, hunt-race-condition go there."
+routing: "TRIGGER — a login/OTP/2FA/password-reset-token field shows no visible lockout; error-string, status-code, or timing differences distinguish valid from invalid usernames; X-Forwarded-For or a similar header is accepted for per-IP rate limiting. SKIP — hunt-mfa-bypass when the OTP entropy/rate-limit gap chains specifically into an MFA-bypass-to-ATO path rather than standalone brute-force; hunt-race-condition when the exploit needs concurrent requests rather than raw high-volume guessing."
 sources: public_research
 report_count: 0
 ---

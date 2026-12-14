@@ -73,5 +73,59 @@ class ControlGuard(unittest.TestCase):
         self.assertFalse(run("Edit", {"file_path": "/x/Targets/a/profile.json"}, role=None))
 
 
+class ClockPoll(unittest.TestCase):
+    """2026-12-07: a refuter kept itself alive with 255 `date +%H:%M` calls (~41M tokens)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="cbh-clockpoll-")
+        os.environ["CBH_CLOCK_POLL_DIR"] = self.tmp
+
+    def tearDown(self):
+        import shutil
+        os.environ.pop("CBH_CLOCK_POLL_DIR", None)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def ev(self, cmd, agent="a0f40c56"):
+        env = dict(os.environ)
+        env.pop("CBH_AGENT_ROLE", None); env.pop("GROK_AGENT", None); env.pop("GROK_SESSION_ID", None)
+        env["CBH_AGENT"] = "claude"
+        payload = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+        if agent:
+            payload["agent_id"] = agent
+        p = subprocess.run([sys.executable, str(SCRIPT)], input=json.dumps(payload),
+                           capture_output=True, text=True, env=env)
+        return "deny" in p.stdout
+
+    def test_third_consecutive_clock_call_is_denied(self):
+        self.assertFalse(self.ev("date +%H:%M"))
+        self.assertFalse(self.ev("date"))
+        self.assertTrue(self.ev("date +%H:%M"))
+        self.assertTrue(self.ev("sleep 30; date"))
+
+    def test_real_work_resets_the_count(self):
+        for _ in range(5):
+            self.assertFalse(self.ev("date +%H:%M"))
+            self.assertFalse(self.ev("date"))
+            self.assertFalse(self.ev("CBH_PROJECT=a bbcurl -s https://x.example/"))
+
+    def test_count_is_per_agent(self):
+        self.assertFalse(self.ev("date", agent="one"))
+        self.assertFalse(self.ev("date", agent="one"))
+        self.assertFalse(self.ev("date", agent="two"))
+        self.assertTrue(self.ev("date", agent="one"))
+
+    def test_commands_that_merely_contain_date_are_work(self):
+        for c in ["date +%s; CBH_PROJECT=a bbarm t1 https://x.example/",
+                  "grep -n date notes.md", "python3 -c 'import datetime'",
+                  "echo $(date) >> hosts/x.md && cat hosts/x.md | tail -3"]:
+            for _ in range(4):
+                self.assertFalse(self.ev(c), c)
+
+    def test_orchestrator_is_not_counted(self):
+        for _ in range(5):
+            self.assertFalse(self.ev("date", agent=None))
+
+
 if __name__ == "__main__":
     unittest.main()

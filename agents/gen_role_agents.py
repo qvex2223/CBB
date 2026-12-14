@@ -86,7 +86,13 @@ __PARK_CLAUSE__
   hours later, with the hunt moved on. Measured 2026-11-13: a scout handed back at 07:40, its own
   background `jadx` ended at 09:26 and revived it, and the orchestrator read a 106-minute-old lane
   as a fresh completion. Before `SubagentHandback`: wait for the job and use its output, or kill
-  it and say in the hand-back what was left unmeasured."""
+  it and say in the hand-back what was left unmeasured.
+- **A timed wait is ONE call, never a clock loop.** Every call re-reads your whole context; on
+  2026-12-07 a refuter kept itself alive through a 14-minute wait with 255 `date` calls (~41M
+  tokens, a tenth of the session). Start the wait and the re-read as one background command
+  (`sleep 840; <re-read>`, run_in_background) and make no further calls until it wakes you. A
+  wait longer than ~15 min: write T0 and the due time into the item and hand back; the
+  orchestrator schedules the re-read. `control-guard` denies the third clock-only call in a row."""
 
 # Operator directive 2026-11-14: "я хочу чтобы он всё тестировал и без моего разрешения". The
 # parking list is generated from `engine/autonomy.py`, never retyped here — the prose in five
@@ -129,19 +135,23 @@ no `Targets/PROJECTS.md`, no `cbh autonomy`, and no `ls` of `leads/`, `primitive
 `blocked-tests/` — on a live engagement that is 50-115 KB of listing carried through every later
 step (~19% of all worker input on 2026-11-14..18). Your brief names the file; to check a route
 against the parked ones, `grep -rl -- '<route or host>' blocked-tests/`.
-Read `scope.md`, the engagement's `CLAUDE.md`, the file you were given, and `hosts/<host>.md`
-for every host you will touch — its scan-log is what was already fired; check it before you
-re-fire anything. **Do not read `notes.md` whole**: it is the orchestrator's cross-host index
-(150 KB+ on a live engagement), and the "read notes.md first" line in the engagement's
-`CLAUDE.md` is the orchestrator's instruction, not yours. Grep it instead —
-`grep -n -i -- '<host or item slug>' notes.md` — and read only the hits. You still append your
-ONE bullet to it. Same for any large file: `wc -c` first, and above ~40 KB read the part you
-need with `grep -n` / `sed -n`. Everything you read stays in your context and is paid again on
-every later step of the lane.
+Read `scope.md`, the engagement's `CLAUDE.md` and the file you were given. For every host you
+will touch, check its scan-log — what was already fired — before you re-fire anything, but
+**search the record, never `cat` or `grep | head` it**: `cbh recgrep '<route or param>'
+hosts/<host>.md` (also `notes.md`, `leads/`, `primitives/`; no path = the whole record). Host
+logs reach 350 KB and `notes.md` 1.5 MB, and their rows are 1-3 KB table lines, so thirty
+`grep` hits fill the client's 30 000-character output cap: on 2026-12-07 record reads were 7 M
+of 10.7 M characters of worker output, against ~1 M for every request fired. `recgrep` cuts
+each hit to a window around the match, caps the count and prints hits per file so you can
+narrow; `--full <file>:<line>` gives one whole row. **Do not read `notes.md` whole**: it is the
+orchestrator's cross-host index, and the "read notes.md first" line in the engagement's
+`CLAUDE.md` is the orchestrator's instruction, not yours. You still append your ONE bullet to
+it. Any other large file: `wc -c` first, and above ~40 KB read the part you need with
+`sed -n`. Everything you read stays in your context and is paid again on every later step.
 """
 
 
-# Shared by every role. Measured on Grok session 01a1ea8b (intigriti/1password, 2026-11-18):
+# Shared by every role. Measured on Grok session 01a1ea8b (intigriti/pwmanager, 2026-11-18):
 # 1 Caido call in 2964 tool calls (`caido_list_projects`), while workers rebuilt Caido by hand
 # — monkeypatched `fetch` inside the page and the extension service worker to see the
 # traffic, then fired the target's API from `browser_evaluate` loops with relative paths that

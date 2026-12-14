@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What our lanes create, they delete — the ledger, the brief, and the gates that read it.
 
-social1 2026-11-20/21 (session ae9dd6c7): lanes created apps, a community, a page, a chat,
+social_sn 2026-11-20/21 (session ae9dd6c7): lanes created apps, a community, a page, a chat,
 a poll and a public article, then handed five of them to the operator to delete by hand; the
 one cleanup lane the orchestrator tried was denied by agent-gate because its lead was closed.
 """

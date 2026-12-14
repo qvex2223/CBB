@@ -182,7 +182,7 @@ class McpGate(unittest.TestCase):
             "mcp__playwright__browser_run_code_unsafe",
             {"code": "async (page) => page.evaluate(() => document.title)"}))
 
-    # Grok session 01a1ea8b (intigriti/1password, 2026-11-18): target API calls fired from
+    # Grok session 01a1ea8b (intigriti/pwmanager, 2026-11-18): target API calls fired from
     # inside the page / extension service worker with relative paths, and from script FILES,
     # passed the gate unseen — 14 browser audit rows against ~110 requests two lanes reported.
     def test_relative_fetch_is_refused_with_the_caido_remedy(self):

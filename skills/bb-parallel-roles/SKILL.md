@@ -1,6 +1,7 @@
 ---
 name: bb-parallel-roles
-description: "TRIGGER — every armed hunt (fan-out is the default shape since 2026-10-16: one orchestrator that never fires requests, plus Scout/Hunter/Freeroam workers), or you want more than one mind on the target at once: a plan queue to fan out, recon to keep running while you exploit, a second opinion before a submit, several hosts to cover in parallel, or a background learning loop while you hunt. SKIP — one request would settle it (send it, then fan out again); you are answering an operator question outside a hunt (the session is idle, no pipeline needed); scope or identity is still unknown (resolve that first — parallelism multiplies whatever you already have, including the mistakes)."
+description: "TRIGGER — every armed hunt (fan-out is the default shape since 2026-10-16: one orchestrator that never fires requests, plus Scout/Hunter/Freeroam workers)… SKIP — one request would settle it."
+routing: "TRIGGER — every armed hunt (fan-out is the default shape since 2026-10-16: one orchestrator that never fires requests, plus Scout/Hunter/Freeroam workers), or you want more than one mind on the target at once: a plan queue to fan out, recon to keep running while you exploit, a second opinion before a submit, several hosts to cover in parallel, or a background learning loop while you hunt. SKIP — one request would settle it (send it, then fan out again); you are answering an operator question outside a hunt (the session is idle, no pipeline needed); scope or identity is still unknown (resolve that first — parallelism multiplies whatever you already have, including the mistakes)."
 sources: operator
 report_count: 0
 ---

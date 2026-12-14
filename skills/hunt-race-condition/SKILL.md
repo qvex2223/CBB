@@ -1,6 +1,7 @@
 ---
 name: hunt-race-condition
-description: "TRIGGER — a limited-use resource (coupon, gift-card balance, OTP attempt, invite, vote) is checked-then-updated in a way that could race under concurrent or HTTP/2-single-packet requests. SKIP — hunt-business-logic for single-request logic flaws with no concurrency component; hunt-brute-force for straightforward high-volume sequential guessing with no timing/TOCTOU angle."
+description: "TRIGGER — a limited-use resource (coupon, gift-card balance, OTP attempt, invite… SKIP — cases owned by hunt-business-logic, hunt-brute-force go there."
+routing: "TRIGGER — a limited-use resource (coupon, gift-card balance, OTP attempt, invite, vote) is checked-then-updated in a way that could race under concurrent or HTTP/2-single-packet requests. SKIP — hunt-business-logic for single-request logic flaws with no concurrency component; hunt-brute-force for straightforward high-volume sequential guessing with no timing/TOCTOU angle."
 sources: github, hackerone_public, portswigger_research, flatt_security
 report_count: 12
 ---

@@ -216,7 +216,7 @@ def _identity_path(eng: Engagement) -> Path:
 # Keys in identity.json that belong to engine/accounts.py, not to this module.
 # `cbh accounts login` stores the operator's handed-over accounts there, so a
 # full overwrite from here destroys them: on 2026-11-26 a `cbh identity new`
-# run on social1 wiped vk0/vk1/vk0b and `browser_account`, and the lane
+# run on social_sn wiped vk0/vk1/vk0b and `browser_account`, and the lane
 # only recovered them because it still held a copy it had read seconds earlier.
 ACCOUNTS_OWNED_KEYS = ("accounts", "browser_account")
 

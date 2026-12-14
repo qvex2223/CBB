@@ -1,6 +1,7 @@
 ---
 name: hunt-ssti
-description: "TRIGGER — user input is composed into a string before server-side template rendering (email templates, PDF/report generators, CMS preview, error pages); a `{{7*7}}`/`${7*7}` probe returns `49` or an engine-specific error. SKIP — hunt-nodejs once the confirmed engine is EJS/Pug/Handlebars on a Node stack (log there for stack-specific escalation); hunt-rce once an engine-specific RCE gadget is confirmed and the work is proving code execution."
+description: "TRIGGER — user input is composed into a string before server-side template rendering (email templates, PDF/report generators, CMS preview, error pages)… SKIP — cases owned by hunt-nodejs, hunt-rce go there."
+routing: "TRIGGER — user input is composed into a string before server-side template rendering (email templates, PDF/report generators, CMS preview, error pages); a `{{7*7}}`/`${7*7}` probe returns `49` or an engine-specific error. SKIP — hunt-nodejs once the confirmed engine is EJS/Pug/Handlebars on a Node stack (log there for stack-specific escalation); hunt-rce once an engine-specific RCE gadget is confirmed and the work is proving code execution."
 ---
 
 ## 14. SSTI — SERVER-SIDE TEMPLATE INJECTION

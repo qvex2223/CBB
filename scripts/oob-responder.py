@@ -17,7 +17,7 @@ Two disclosed-corpus techniques need infrastructure you control
     started exactly there).
 
 Unlike `interactsh-client`, nothing leaves for a third-party server: the log stays
-on the box you run this on. Policy still applies: RTEAM forbids OOB exfiltration
+on the box you run this on. Policy still applies: REDPROG forbids OOB exfiltration
 outright, and other programmes must permit OOB.
 
     python3 scripts/oob-responder.py --port 8088 --log logs/oob.jsonl

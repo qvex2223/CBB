@@ -1,6 +1,7 @@
 ---
 name: hunt-open-redirect
-description: "TRIGGER — a parameter (`?redirect=`, `?next=`, `?return_url=`) or a JS `location`/meta-refresh assignment takes a URL and the app doesn't validate it's same-origin. SKIP — hunt-oauth once the redirect target is specifically an OAuth `redirect_uri` (log there — impact/severity framing differs); hunt-cspt once the traversal is same-origin path manipulation rather than an off-origin URL."
+description: "TRIGGER — a parameter (`?redirect=`, `?next=`, `?return_url=`) or a JS `location`/meta-refresh assignment takes a URL and the app doesn't validate it's same-origin. SKIP — cases owned by hunt-oauth, hunt-cspt go there."
+routing: "TRIGGER — a parameter (`?redirect=`, `?next=`, `?return_url=`) or a JS `location`/meta-refresh assignment takes a URL and the app doesn't validate it's same-origin. SKIP — hunt-oauth once the redirect target is specifically an OAuth `redirect_uri` (log there — impact/severity framing differs); hunt-cspt once the traversal is same-origin path manipulation rather than an off-origin URL."
 sources: hackerone_public
 report_count: 28
 ---

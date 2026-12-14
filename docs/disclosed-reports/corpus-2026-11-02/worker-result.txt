@@ -7,7 +7,7 @@ One deviation you should know about, recorded in `meta.notes`: **the "published 
 What's in it:
 
 - **set**: 25 research, 13 writeup, 3 hackerone · **severity**: 24 critical, 3 high, 1 medium, 13 unknown (research posts that state no severity) · 18 carry a stated bounty
-- **Highest-value chains**: Edge full chain via logic bugs only ($175k), XBOW's Chrome full chain ($250k), Google DevSite Flask-session pickle RCE ($90k), 17 trillion Microsoft records via `alg:none` + `upn` confusion, Discord 1-click RCE via Twitch embed, PHP2Shell (CVE-2026-109618/19) from the primary research, AEM pre-auth RCE, PeopleSoft SSRF→RCE, PaperCut triple patch-bypass, a third-party vendor `..::` pre-auth file read
+- **Highest-value chains**: Edge full chain via logic bugs only ($175k), XBOW's Chrome full chain ($250k), Google DevSite Flask-session pickle RCE ($90k), 17 trillion Microsoft records via `alg:none` + `upn` confusion, Discord 1-click RCE via Twitch embed, PHP2Shell (CVE-2026-109618/19) from the primary research, AEM pre-auth RCE, PeopleSoft SSRF→RCE, PaperCut triple patch-bypass, Atlassian `..::` pre-auth file read
 - **lesson** skews `parser-differential` (11), then `composition` and `framework-internals` (5 each), `oracle` and `server-side-fetcher` (4 each)
 
 Two caveats worth carrying into whatever reads this: on the long slcyber.io and portswigger.net posts, WebFetch returned ~39 KB verbatim plus a model-extracted tail, so per-case bounty figures in those records are indicative rather than quoted. And six candidates were dropped for access reasons, not quality — medium.com returned HTTP 403 to all five Medium write-ups, and `bughunters.google.com` timed out twice.

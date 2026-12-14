@@ -1,6 +1,7 @@
 ---
 name: hunt-deserialization
-description: "TRIGGER — target runs Java (gadget-chain candidate for ysoserial), PHP serialize()/unserialize(), Python pickle.loads, .NET BinaryFormatter, or Ruby Marshal.load; a cookie/parameter looks like a serialized blob (base64 `rO0`, `O:`, `\x80\x04`). SKIP — hunt-aspnet for ASP.NET ViewState specifically (its own signed/encrypted format, not raw BinaryFormatter); hunt-rce once a working gadget chain is confirmed and the next step is escalation/impact rather than the deserialization primitive itself."
+description: "TRIGGER — target runs Java (gadget-chain candidate for ysoserial), PHP serialize()/unserialize(), Python pickle.loads, .NET BinaryFormatter, or Ruby Marshal.load… SKIP — cases owned by hunt-aspnet, hunt-rce go there."
+routing: "TRIGGER — target runs Java (gadget-chain candidate for ysoserial), PHP serialize()/unserialize(), Python pickle.loads, .NET BinaryFormatter, or Ruby Marshal.load; a cookie/parameter looks like a serialized blob (base64 `rO0`, `O:`, `\x80\x04`). SKIP — hunt-aspnet for ASP.NET ViewState specifically (its own signed/encrypted format, not raw BinaryFormatter); hunt-rce once a working gadget chain is confirmed and the next step is escalation/impact rather than the deserialization primitive itself."
 sources: hackerone_public
 report_count: 22
 ---

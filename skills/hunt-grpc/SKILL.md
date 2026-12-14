@@ -1,6 +1,7 @@
 ---
 name: hunt-grpc
-description: "TRIGGER — target exposes port 50051/443/8443/9090 over HTTP/2, grpcurl/grpcui shows server reflection enabled, or recon reveals a microservice mesh behind Envoy/grpc-gateway. SKIP — hunt-http-smuggling for HTTP/1.1-vs-backend desync issues (different transport-layer bug class); hunt-api-misconfig once gRPC-Web/grpc-gateway transcoding exposes a REST-shaped JSON endpoint with its own authz gaps."
+description: "TRIGGER — target exposes port 50051/443/8443/9090 over HTTP/2, grpcurl/grpcui shows server reflection enabled, or recon reveals a microservice mesh behind Envoy/grpc-gateway. SKIP — cases owned by hunt-http-smuggling, hunt-api-misconfig go there."
+routing: "TRIGGER — target exposes port 50051/443/8443/9090 over HTTP/2, grpcurl/grpcui shows server reflection enabled, or recon reveals a microservice mesh behind Envoy/grpc-gateway. SKIP — hunt-http-smuggling for HTTP/1.1-vs-backend desync issues (different transport-layer bug class); hunt-api-misconfig once gRPC-Web/grpc-gateway transcoding exposes a REST-shaped JSON endpoint with its own authz gaps."
 sources: hackerone_public, grpc_security_research, cert_cc_advisory
 report_count: 6
 ---

@@ -1,7 +1,12 @@
 # Workspace — authorized web bug-bounty operations
 
-**This file is the whole doctrine.** It is written for Claude Code, which is the client this
-toolkit runs on; another agent CLI reads this same file, since there is no per-model copy. What
+**This file and `docs/orchestrator.md` are the whole doctrine.** This file is what every agent,
+worker included, carries in its context; the orchestrator's half — client rows, commands, waves,
+crew, arming, operator questions, gate replays — lives in **`docs/orchestrator.md`**, which the
+orchestrator reads at session start and after every compaction (moved 2026-12-08: this file is
+re-read on every worker call, ~2 800 calls a session). It is written for Claude Code, which is the
+client this toolkit runs on; another agent CLI reads these same files, since there is no per-model
+copy. What
 genuinely differs between clients is a capability row in `engine/client.py`, and **`cbh client`
 prints yours**. Run it before the first request; the rest of this file applies to you unchanged.
 
@@ -27,6 +32,9 @@ role file and its brief already name the engagement, the file and the budget. Me
 Grok sessions (2026-11-14..18): workers re-ran it — `cbh client` 433 times, `ls leads/ primitives/`
 584 times, `PROJECTS.md` 90 — at ~75 KB of output each, ~19% of all worker input tokens.
 
+0. **`cat docs/orchestrator.md`** — the orchestrator's half of this doctrine (client table,
+   commands, waves, crew, arming, questions). Again after every compaction; under Claude Code
+   `agent-gate` refuses a spawn in an armed hunt until it has been read since the last one.
 1. **`cbh client`** — your client's row: crew size, whether you may send, which gates are live, how
    `skills/`, `commands/` and subagents load for you. Do not assume another client's rules.
 2. `Targets/PROJECTS.md` — project index (name · status · scope one-liner).
@@ -55,27 +63,6 @@ scope from the program page. Only the safety floor below carries across engageme
 - Harness or classifier denials are respected, never routed around via another tool or agent.
 - **Every request aimed at a target goes through `CBH_PROJECT=<name> bbcurl …`** (scope + pacing +
   mandatory headers + audit). Bare `curl` is a gate bypass and cannot back a report.
-
----
-
-## Client adaptation — the only thing that differs
-
-`cbh client` prints the row; `cbh client --list` prints all of them; `engine/client.py` is the
-source. Detection: `CBH_AGENT=claude` wins, else the client's own env
-(`CLAUDECODE=1`), else process ancestry, else `generic`.
-
-| | Claude Code | any other client (`generic`) |
-|---|---|---|
-| crew | 6 concurrent workers at a full plan, fewer as the plan runs out (`cbh crew`) | 6 concurrent workers |
-| may the main thread send? | **no** — you plan and merge, workers fire (`crew-gate` enforces it) | **yes** — you send, and so do your subagents |
-| gates | PreToolUse hooks live (`crew-gate`, `skill-gate`, `agent-gate`) | no hooks; scope and pacing bind through `bbcurl` and whatever wrapper that client has |
-| skills | `Skill("hunt-xss")` | read `skills/hunt-xss/SKILL.md` as a file |
-| commands | `/pickup`, `/remember`, … | read `commands/<name>.md`; most have a `cbh <name>` twin |
-| subagents | `Agent` tool, `subagent_type` from `.claude/agents/` | your own parallel subagents, roles from the client's own registry |
-
-`"hunt_agents"` in `Targets/<name>/profile.json` overrides any crew number. Pacing is one global
-`flock`'d budget per engagement, so extra workers queue instead of adding requests — never relax
-pacing to make a fan-out faster.
 
 ---
 
@@ -115,31 +102,6 @@ must open with the `session-brief` line; no brief → run `cbh doctor`.**
 
 ---
 
-## Commands worth knowing
-
-`cbh autohunt` (**the wave**: ranked item + the skills that lane loads + the disclosed chain it
-could become + its slice of the request budget, one brief per slot — re-run it after a wave lands and
-it reads the closures and emits the next) · `cbh skill-graph` (the 68 skills as a graph: `--ladder
-<url|lead title>` orders the skills for a surface, `<skill>` shows what it defers to and where a
-proof escalates, `--chains` prints the disclosed reports whose class sets paid, `--lint` fails when a
-new skill has no SKIP clause) · `cbh client` (your row) · `cbh autonomy` (the four reasons a vector may still be parked; `--reclassify <eng> --reopen` returns the rest to the queue) · `cbh precedent --lead <file>` / `--class <c>` / `--signals <body>` (what a
-PAID disclosed report noticed first on this shape; 155 merged reports — `cbh leads` prints one line
-of it per lane) · `cbh doctor` (workspace health) · `cbh browser doctor` (browser lane state before
-re-firing a failed navigation) · `cbh tools doctor [--start]` (Caido/Playwright handshake; `burpmcp`
-always FAILED — Burp not installed) · `cbh queue` · `cbh chain-graph` (add
-`**Chain:** needs \`x\` · gives \`y\`` to every primitive) · `cbh vectors next` · `cbh yield` ·
-`cbh errors` · `cbh limits` · `cbh crew` · `cbh identity new <url>` ·
-`cbh freeroam` · `cbh census --project <eng> --seed` · `cbh diffprobe <url>` · `/cve` +
-`Targets/CVE-DIGEST.md` (ledger rows are keyword matches, fingerprint before believing) ·
-`python3 scripts/pattern-analytics.py --stack "<stack>" --recommendations` ·
-`python3 engine/program_scout.py` · `heavy-run -- <cmd>` (**mandatory** for
-jadx/apktool/gowitness/big ffuf).
-
-Regression tests: `python3 -m unittest discover -s tests` after touching `engine/` or
-`scripts/*-gate.py`.
-
----
-
 ## Skills
 
 One source: `skills/` (68) and `commands/` (22) in this repo, deployed to each client by
@@ -171,11 +133,6 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
 - **A conclusion read from JS/source is a hypothesis (open thread)**, not a closed one, until a real
   request answered it. Prefer sending the in-scope, non-destructive request on your own account over
   more analysis. Pacing and scope are enforced in code — no need to hand-throttle.
-- **A lane is a lead taken to proof or refutation — not a host census.** Open leads come first
-  (`cbh leads`, `primitives/` with a `**Chain:**` line, `cbh vectors next`). A census (`GET /` +
-  invented leaf) is allowed only when no open lead is left, and then **one worker takes 15–30 hosts
-  in one lane**, never one worker per host. (Measured 2026-11-10: a 243M-token session spent its
-  whole budget on a census and bookkeeping, 362 GETs, 0 findings.)
 - **Funnel:** `Targets/<name>/leads/` (hypothesis) → `primitives/` (capability proven, impact not) →
   `findings/<slug>/` (impact demonstrated, `.result.json` behind it). Impact unproven = not a
   finding. `cbh triage <f> --demote` knocks a claim down a tier. **Lanes come from `cbh leads`**
@@ -191,20 +148,6 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   2026-11-11: `cbh leads reopen <file> --note "why"` undoes it. It prints the earlier verdicts; the
   first reopen is free, but an item closed on the target twice (REFUTED / EXHAUSTED / PROVEN — not
   STALLED) reopens only with `--again "<what is new>"` (2026-11-30: 3 of 5 reopens closed the same way).
-- **One wave at a time, and the wave is decided from state, not from memory.** `cbh autohunt` reads
-  the queue, the unproven claims, the chain hub and the remaining budget, then emits one brief per
-  slot: the item, the skills to load, the skills to defer to, where a proof escalates, the disclosed
-  reports whose class set this item belongs to (with their steps and payout), the second class that
-  turned it into a Critical in the corpus, and the lane's request slice. Roles are mixed in one wave
-  — a claim with no PoC gets a `refuter` lane while the rest hunt — and no two lanes share a host or
-  wait on the same missing capability. Dispatch the briefs; re-run it when they land.
-- **Every wave fires a kill attempt while an unattacked claim exists.** A refuter lane comes from
-  two sources: a finding claimed in this hunt with no PASSing PoC (first, always), and any live
-  finding or primitive carrying no `<stem>.refute.json`, a record older than the claim's last edit,
-  or a verdict of `INCOMPLETE`. Refutation takes at most a third of a wave for the never-attacked
-  ones and leaves at least one hunter lane; with nothing else workable it takes the whole wave.
-  `--role deep-hunter` or `--role scout` fires none. Measured 2026-11-12: a session emitted 125
-  hunter lanes to 1 refuter, and 395 of 408 live primitives had never faced an arm.
 - **Read the paid precedent before the first payload:** `cbh precedent --lead <file>` prints the
   FIRST SIGNAL, the mechanic and the accepted impact proof; `cbh precedent --signals <captured body>`
   names which disclosed opening a response you are holding resembles. A precedent is a hint, never a
@@ -218,71 +161,6 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   reason to use Playwright, not to skip the lane.
 - **Five-minute rule:** no progress on a vector → `vectors.py rotate`, then `revisit`, then `next`;
   host exhausted → next in-scope host. Log the vector as tried in `hosts/<host>.md`.
-- **Continuous hunting, and a finding is FINISHED before the crew moves on** (operator directive
-  2026-11-14). A finding is never a reason to stop: bank it (`findings/`, `/remember --result
-  confirmed`, `/chain`) and continue with the next vector. The hunt ends when the operator says so.
-  But "continue" queues behind the proof — while a finding THIS hunt claimed is not fully
-  confirmed (no PASSing `.result.json`, or no current `<stem>.refute.json`) the wave may go
-  **entirely** to confirmation: `refuter_share` drops its one-hunter floor, `cbh autohunt` prints
-  `CONFIRM FIRST`, and hunting resumes in that same wave the moment the confirmation lanes run
-  out. The never-attacked BACKLOG keeps its one-third cap, so 400-odd old primitives cannot
-  swallow every wave. `stop_gate` continuous mode is the workspace default
-  (`CONTINUOUS_DEFAULT = True`); it was found OFF on 2026-11-14 with an empty note, which would
-  have let a demonstrated Medium+ open the stop door — turning it off needs a reason in the note.
-  Report progress as statements, not questions. Severity is rated honestly regardless.
-  **A client with no `Stop` hook gets none of this from the gate** — measured 2026-11-14: 0 of 59
-  sessions in `hunt-memory/pacing/stop_gate.json` were Grok-shaped, so its stop gate has never
-  run. Such a client reads the verdict off `cbh autohunt`'s `Stop gate:` line instead, every wave.
-- **Nothing waits for the operator except four things** (operator directive 2026-11-14 — `cbh
-  autonomy` prints them, `engine/autonomy.py` is the source every gate and every role file reads):
-  `other-user-data` · `availability` · `out-of-scope` · `human-inbox`. **Everything else is fired
-  without asking** — a write, a POST/PUT/PATCH/DELETE, an account the engagement does not hold
-  (`cbh identity new`, and a wall there is ONE vector), a programme-approval question, and our own
-  tooling failing (`--as stalled`, which stays in the queue flagged RETRY). A parked vector goes to
-  `blocked-tests/` and **declares its reason on a `**Park:** <reason>` line**; with no declaration it
-  is not parked and `cbh leads` hands it to the next lane. Per programme:
-  `"autonomy": {"unpark": ["human-inbox"]}` in `profile.json`. Measured 2026-11-14: 431 parked files,
-  ~11 on the floor, 36 of acmeshop' 74 parked for being a POST — `cbh autonomy --reclassify <eng>
-  --reopen` puts the fireable ones back in the queue.
-- **A question to the operator is asked once and never blocks a slot** (operator, 2026-11-21: "он
-  как то вообще не автономно работает все время меня что то просит"). Measured that session
-  (two engagements in one session): the same four-to-five-item question list ended seven progress reports
-  in a row, slots were held empty "until the answer", "until the quota resets" and "for the
-  scout's leads", and the operator had to say "сам удаляй" and "создай папку сам". So:
-  - Ask in ONE message, name what each answer unlocks, park those items (`**Park:** human-inbox`),
-    and do not repeat the list in later reports. The queue keeps moving meanwhile.
-  - When you can offer a choice, take the autonomous option yourself: a login wall is answered by
-    opening the account window (`cbh accounts login`), not by asking which way to go.
-  - A lane deletes what it created on our own accounts (test apps, chats, communities, files,
-    letters) and confirms by reading back. Cleanup is never handed to the operator. Every created
-    object goes into `cbh cleanup add` when it exists; what a lane could not delete stays open
-    there, shows on the brief's and the stop gate's `CLEANUP` line, and `cbh cleanup brief <eng>`
-    is the cleanup lane (agent-gate lets it through on a closed lead).
-  - The plan quota is already in the crew cap (`cbh crew`). Do not hold a slot for the reset.
-  - A free slot with no lead takes a census scout now, not after another lane hands back.
-- **Arming:** a plain hunting order ("начни хантить X", "start hunting") arms analysis mode
-  (`scripts/hunt-arm.py` under Claude Code, `cbh hunt-start` elsewhere); "стоп охота" /
-  "stop hunting" disarms. Questions never arm it.
-- **Crew:** an armed hunt is orchestrator + workers. The orchestrator plans, merges, writes
-  `notes.md` and `/remember`; whether it may also send is the one client difference (`cbh client`).
-  Launch the whole crew in ONE message and keep every slot filled from the queue.
-  **`agent-gate` holds the cap now** (2026-11-13: a session ran 7 lanes against
-  `"hunt_agents": 3`): a spawn is denied while the crew is full, a single message carrying more
-  lanes than the cap is denied as a batch, and a brief whose every `leads/`/`primitives/`
-  file is already closed is denied — pick the lane from `cbh leads`, never from `ls leads/`.
-  Nothing a worker backgrounds may outlive its hand-back: a background job that ends later
-  revives the finished worker and holds its crew slot until it does (measured: 106 minutes).
-  **Spawn a ROLE, not `general-purpose`:** `deep-hunter` (one lead to proof or refutation) ·
-  `scout` (15–30 hosts → ranked leads) · `refuter` (kill a candidate finding before it is reported).
-  One source, `agents/roles/<role>.md` → `.claude/agents/` via
-  `python3 agents/gen_role_agents.py` (`--check` is in the test suite). **A client with no role
-  registry reads `agents/roles/<role>.md` AS A FILE before spawning the lane** — the same way it
-  reads `skills/` and `commands/`, because `scripts/sync_clients.py` deploys roles only into
-  `.claude/agents`. The role files carry the crit/high doctrine, the
-  forbidden-action list, the named-victim rule and the handback-citation rule, so a brief cannot drop
-  them; **your brief still names the engagement, the program, the scope summary, the file/host list
-  and the budget** — workers do not see this file. Freeroam stays a `cbh freeroam run` slot (no
-  methodology, `skills_on=False`) and never gets the doctrine.
 - **The budget is a stop, not a suggestion.** At the stated tool-call budget a worker hands back
   what it has with the verdict it can defend. The lanes killed on 2026-11-11 were at 77, 63 and 61
   tool calls against a brief that said ~40, and their work was lost with them. A worker with no tool
@@ -310,15 +188,6 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   the cheap one for a bundle Caido already holds. Never copy `database*.caido` (6.5 GB; a copy
   filled `/tmp` on 2026-11-30 and `control-guard` now refuses it). The MCP wrapper restarts a
   dead server itself and logs why in `hunt-memory/caido-mcp-exits.jsonl`.
-- **Accounts the operator hands over get one browser profile each.** "вот у меня два аккаунта" is
-  the whole request: `hunt-arm` prints the procedure, and you open the windows — `cbh accounts
-  login` in the background, one at a time; the operator types the credentials, never you. The name
-  (buyer1 → buyer2) and the login page are remembered per engagement, so `--url` is given once. Each
-  account lives in `Targets/<name>/accounts/<account>/` (profile, state, curl jar, localStorage
-  tokens) and in `identity.json` `accounts`. The next session sees them on the `ACCOUNTS` line of
-  the brief, expired tokens named, and logs in again only when a session died. `cbh accounts paths
-  <account>` is what a brief hands a worker; `cbh accounts use <account>` picks the Playwright MCP
-  lane's profile (applies on `/mcp` reconnect).
 - **Accounts:** `identity.json` → `cbh identity new <url>` + self-registration via Playwright → if
   blocked (CAPTCHA, government ID, a phone the operator doesn't have), that is ONE vector: log it in
   `blocked-tests/` and continue on the unauthenticated surface. Never wait for the operator for an account: if `cbh leads`
@@ -343,17 +212,6 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   name>.md`, then the single `.md` in the folder. A tier's own `README.md` is its instructions and is
   never an item, and a folder with several unnamed markdowns is skipped, not guessed at. Name an item
   by `funnel.item_name`, not `Path.stem`, or a folder-form item is called `README` everywhere.
-- **A change to a gate is a change to what a worker is told next, so replay it.** Before touching
-  `lead_queue`, `stop_gate`, `evidence`, `class_proof`, `refute` or `autohunt`, run
-  `python3 scripts/decision_replay.py --out /tmp/new.txt --corpus "$(readlink -f Targets)"`, give the
-  previous commit a worktree, point it at this corpus with `CBH_TARGETS_ROOT` / `CBH_MEMORY_DIR` on
-  the **resolved** path (a symlink pointing here resolves to a different string, and an
-  unresolved path raises
-  `ValueError: ... is not in the subpath of ...` on every engagement), replay there, and diff. The
-  suite proves the code does what it was written to do; only the replay shows whether a lane, a brief
-  or a verdict moved — and it fires no requests. **`python3 scripts/replay_compare.py [--before <rev>]
-  [--only <eng>]` does all of it in one command** (snapshot of only the files the replay reads on the
-  home volume, hardlink-or-copy, a worktree for `--before`, both runs pinned, the diff, cleanup).
 - Before any report: `/poc-run` → `/refute` → `cbh dedup` → `/validate`.
 - **Every candidate finding goes through `cbh triage <f>.md` the moment its write-up exists**
   (operator directive 2026-11-12), not at submission time — the gate decides what a finding is, not
@@ -372,7 +230,7 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
 Installed list is generated: `skills/bb-local-toolkit/SKILL.md` (`scripts/gen_toolstand.py --check`).
 Restricted although installed: `nuclei`, `dalfox` (one targeted check on a confirmed finding, never a
 sweep); `interactsh-client` (public server — confirm the program permits OOB; forbidden on
-`*.rteam.kz`).
+`*.redprog.example`).
 Not installable here (no pip/docker/cargo): `semgrep`, `trufflehog`, `arjun`/`paramspider`/`x8`/`uro`,
 `jwt_tool`, `bbot` — use `gitleaks`+`trivy`+`jsluice`, `ffuf`+`katana`+`qsreplace`, manual JWT work,
 and say so in write-ups.

@@ -1,6 +1,7 @@
 ---
 name: hunt-cspt
-description: "TRIGGER — JS source (fetch()/XHR/axios call) concatenates attacker-controlled input unencoded into the URL PATH segment (not the query string). SKIP — hunt-open-redirect once the traversal lands on a full off-origin URL redirect rather than a same-origin fetch path; hunt-xss/hunt-dom once the endpoint reached by the traversal leads directly to script execution — log the confirmed chain there instead."
+description: "TRIGGER — JS source (fetch()/XHR/axios call) concatenates attacker-controlled input unencoded into the URL PATH segment (not the query string). SKIP — cases owned by hunt-open-redirect, hunt-xss, hunt-dom go there."
+routing: "TRIGGER — JS source (fetch()/XHR/axios call) concatenates attacker-controlled input unencoded into the URL PATH segment (not the query string). SKIP — hunt-open-redirect once the traversal lands on a full off-origin URL redirect rather than a same-origin fetch path; hunt-xss/hunt-dom once the endpoint reached by the traversal leads directly to script execution — log the confirmed chain there instead."
 sources: matanber_blog (cspt-levels), securityfortech_hacking-skills
 report_count: 0
 ---

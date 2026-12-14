@@ -1,6 +1,7 @@
 ---
 name: hunt-springboot
-description: "TRIGGER — target fingerprints as Spring Boot (`X-Application-Context` header, `/actuator/*` paths, Whitelabel Error Page, Java stack traces). SKIP — hunt-deserialization for generic Java gadget chains not reached via Spring-specific Actuator/SpEL surface; hunt-laravel/hunt-nodejs/hunt-aspnet once the framework fingerprint points elsewhere."
+description: "TRIGGER — target fingerprints as Spring Boot (`X-Application-Context` header, `/actuator/*` paths, Whitelabel Error Page, Java stack traces). SKIP — cases owned by hunt-deserialization, hunt-laravel, hunt-nodejs, hunt-aspnet go there."
+routing: "TRIGGER — target fingerprints as Spring Boot (`X-Application-Context` header, `/actuator/*` paths, Whitelabel Error Page, Java stack traces). SKIP — hunt-deserialization for generic Java gadget chains not reached via Spring-specific Actuator/SpEL surface; hunt-laravel/hunt-nodejs/hunt-aspnet once the framework fingerprint points elsewhere."
 sources: hackerone_public, cve_database, spring_security_advisories
 report_count: 16
 ---

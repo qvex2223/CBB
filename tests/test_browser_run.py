@@ -138,7 +138,7 @@ class CredentialHeaderCoverage(unittest.TestCase):
 
     def test_header_names_this_estate_uses(self):
         for name in ("Authorization", "Authorizev3", "AuthorizeV3", "authorizev3",
-                     "x_wbaas_token", "wbx-validation-key", "wb-bank-access-token",
+                     "x_cdnaas_token", "cdnx-validation-key", "acmebank-access-token",
                      "bmid-auth-tokens", "x-api-key"):
             self.assertTrue(self.r.SECRET_HEADER_RE.match(name),
                             f"{name} is a credential header and must be redacted by name")

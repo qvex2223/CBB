@@ -1,6 +1,7 @@
 ---
 name: hunt-xxe
-description: "TRIGGER — an endpoint parses XML or an XML-based format (SVG upload, DOCX/PPTX/Office docs, SOAP, SAML ACS) and the parser might resolve external entities. SKIP — hunt-file-upload for non-XML upload-bypass techniques (double extension, magic bytes) on the same endpoint; hunt-saml once the XXE vector is specifically the SAML AssertionConsumerService — log there for the SSO-specific chain."
+description: "TRIGGER — an endpoint parses XML or an XML-based format (SVG upload, DOCX/PPTX/Office docs, SOAP, SAML ACS) and the parser might resolve external entities. SKIP — cases owned by hunt-file-upload, hunt-saml go there."
+routing: "TRIGGER — an endpoint parses XML or an XML-based format (SVG upload, DOCX/PPTX/Office docs, SOAP, SAML ACS) and the parser might resolve external entities. SKIP — hunt-file-upload for non-XML upload-bypass techniques (double extension, magic bytes) on the same endpoint; hunt-saml once the XXE vector is specifically the SAML AssertionConsumerService — log there for the SSO-specific chain."
 sources: github, hackerone_public, assetnote_research, splunk_security
 report_count: 10
 ---

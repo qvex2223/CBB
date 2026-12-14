@@ -1,6 +1,7 @@
 ---
 name: hunt-cors
-description: "TRIGGER — a response includes `Access-Control-Allow-Origin`/`Access-Control-Allow-Credentials` headers, especially reflecting Origin or `null`; testing an SPA or API that makes cross-origin credentialed requests; a postMessage handler is present. SKIP — hunt-api-misconfig for JWT/mass-assignment/verb-tampering issues found alongside CORS; hunt-dom for a postMessage bug with no CORS/credential component (missing origin check in a `message` listener, not an HTTP CORS header)."
+description: "TRIGGER — a response includes `Access-Control-Allow-Origin`/`Access-Control-Allow-Credentials` headers, especially reflecting Origin or `null`… SKIP — cases owned by hunt-api-misconfig, hunt-dom go there."
+routing: "TRIGGER — a response includes `Access-Control-Allow-Origin`/`Access-Control-Allow-Credentials` headers, especially reflecting Origin or `null`; testing an SPA or API that makes cross-origin credentialed requests; a postMessage handler is present. SKIP — hunt-api-misconfig for JWT/mass-assignment/verb-tampering issues found alongside CORS; hunt-dom for a postMessage bug with no CORS/credential component (missing origin check in a `message` listener, not an HTTP CORS header)."
 sources: hackerone_public
 ---
 

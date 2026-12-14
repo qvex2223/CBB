@@ -1,6 +1,7 @@
 ---
 name: hunt-auth-bypass
-description: "TRIGGER — an authentication check can be skipped or circumvented outright: a legacy/unbranded endpoint is reachable without going through the SSO/branded-UI flow (e.g. XMLRPC), a JWT `aud`/audience isn't validated across tenants, or a partner portal accepts an assertion issued for a different IdP. SKIP — hunt-saml for SAML-assertion-internal attacks (XSW, signature stripping/relocation, NameID comment injection) once a `/saml` or ACS endpoint is confirmed; hunt-oauth for OAuth-flow-specific bugs (redirect_uri, state, scope); hunt-mfa-bypass for MFA-step-specific bypass."
+description: "TRIGGER — an authentication check can be skipped or circumvented outright: a legacy/unbranded endpoint is reachable without going through the SSO/branded-UI flow (e.g… SKIP — cases owned by hunt-saml, hunt-oauth, hunt-mfa-bypass go there."
+routing: "TRIGGER — an authentication check can be skipped or circumvented outright: a legacy/unbranded endpoint is reachable without going through the SSO/branded-UI flow (e.g. XMLRPC), a JWT `aud`/audience isn't validated across tenants, or a partner portal accepts an assertion issued for a different IdP. SKIP — hunt-saml for SAML-assertion-internal attacks (XSW, signature stripping/relocation, NameID comment injection) once a `/saml` or ACS endpoint is confirmed; hunt-oauth for OAuth-flow-specific bugs (redirect_uri, state, scope); hunt-mfa-bypass for MFA-step-specific bypass."
 sources: github, hackerone_public, github_security_lab, projectdiscovery_research
 report_count: 12
 ---
@@ -124,7 +125,7 @@ When a target has a custom, branded login UI (e.g. `customlogin.aspx`, `/auth/si
 | **SharePoint (any version)** | `/_vti_bin/Authentication.asmx` (`Mode` + `Login` SOAP ops) | Native Forms-auth credential; FedAuth cookie returned; no rate limit on this endpoint observed on SP2013 farms — **this is the canonical SP equivalent of the WP XMLRPC bypass** |
 | **SharePoint legacy** | `/_vti_bin/_vti_aut/author.dll`, `/_vti_bin/_vti_adm/admin.dll`, `/_vti_bin/owssvr.dll` | FrontPage RPC; sometimes still wired to credential validators |
 | **SharePoint REST** | `/_api/contextinfo` (POST), `/_api/$metadata` | Anonymous FormDigest issuance; full API surface enumeration |
-| **a third-party vendor (Jira / Confluence)** | `/rest/auth/1/session` (basic-auth), `/rest/api/2/myself`, legacy `/rest/api/1.0/` | Native credentials accepted on `/rest/auth/1/session` even when a third-party vendor Crowd / a third-party vendor Access SSO is enforced on the UI |
+| **Atlassian (Jira / Confluence)** | `/rest/auth/1/session` (basic-auth), `/rest/api/2/myself`, legacy `/rest/api/1.0/` | Native credentials accepted on `/rest/auth/1/session` even when Atlassian Crowd / Atlassian Access SSO is enforced on the UI |
 | **Drupal** | `/jsonapi/`, `/user/login?_format=json` | JSON POST endpoint that accepts native passwords; separate from SSO middleware |
 | **Drupal (D7 legacy)** | `/?q=user/login`, `/services/`, `/rest/` | Older REST modules with independent auth |
 | **Joomla** | `/administrator/index.php?option=com_login`, `/api/index.php/v1/users` | Native Joomla credentials accepted on admin entry independent of any front-site SSO |
