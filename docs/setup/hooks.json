@@ -89,6 +89,11 @@
             "type": "command",
             "command": "python3 /home/qvex/security-research/BugHunter/scripts/path-hint.py",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 /home/qvex/security-research/BugHunter/scripts/gap-log.py",
+            "timeout": 5
           }
         ]
       },
@@ -168,6 +173,11 @@
             "type": "command",
             "command": "python3 /home/qvex/security-research/BugHunter/scripts/path-hint.py",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 /home/qvex/security-research/BugHunter/scripts/gap-log.py",
+            "timeout": 5
           }
         ]
       }

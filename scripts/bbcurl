@@ -33,6 +33,7 @@ rather than blocking — lab and localhost work stays frictionless.
 """
 from __future__ import annotations
 
+import re
 import json
 import os
 import shutil
@@ -55,6 +56,13 @@ from request_broker import RequestBroker, RequestBlocked, is_local_url  # noqa: 
 from scope import _scope_from_md  # noqa: E402
 
 URL_PREFIXES = ("http://", "https://")
+# Any OTHER scheme with an authority must reach the scope gate too. curl speaks
+# more than http(s) (ws, wss, ftp, telnet, dict, gopher...), and a scheme this
+# list does not know is exactly the one that would travel unchecked: a
+# `wss://<out-of-scope>/` argument used to be dropped by extract_urls and so was
+# never scope-checked. Bare hostnames stay out on purpose (ambiguous with option
+# values); an explicit `<scheme>://` is never ambiguous.
+_SCHEMEFUL = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://")
 
 
 def extract_pins(argv: list[str]) -> dict[str, str]:
@@ -125,7 +133,7 @@ def extract_urls(argv: list[str]) -> list[str]:
                     urls.append(argv[i + 1])
                 skip_next = True
             continue
-        if arg.startswith(URL_PREFIXES):
+        if arg.startswith(URL_PREFIXES) or _SCHEMEFUL.match(arg):
             urls.append(arg)
     return urls
 
@@ -641,6 +649,19 @@ def main(argv: list[str]) -> int:
     # the LAST step, so an exception in the corpus save, or a SIGTERM from a lane's
     # `timeout`, lost the row of a request that had already left the box.
     entry = {"source": "bbcurl", "engagement": eng.name, "urls": urls, "exit_code": None}
+    # WHICH identity fired this. The audit row recorded that a cookie went (`-b` in the
+    # redacted `req`), never whose, so "where does this credential answer" could not be
+    # read back from the record at all: a two-identity negative could not be separated
+    # from a dead jar after the fact (`401 is a credential-FAMILY verdict`). `bbarm
+    # --account` and `browser-run --account` export CBH_ACCOUNT; a name only, never a value.
+    _acct = (os.environ.get("CBH_ACCOUNT")
+             or os.environ.get("CBH_BROWSER_ACCOUNT") or "").strip()[:60]
+    if _acct:
+        # NOT "account": engine/responses.py's PII key set contains `account`, so the
+        # audit writer masked the lane's own label to "<redacted>" and `cbh creds`
+        # could read nothing back (measured 2026-12-12). The scrubber is right about
+        # target data and is not loosened for us; the field is named around it.
+        entry["fired_as"] = _acct
     rc = None
 
     def _on_term(signum, _frame):

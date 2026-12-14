@@ -59,6 +59,14 @@ STATE_FIELD = re.compile(
     r"(?i)(status|state|step|stage|phase|approved|verified|paid|refund|"
     r"cancel|void|revoke|disable|activate|suspend|complete|confirm|reject)")
 
+# An identity broker has neither money nor workflow state in its field names, so the
+# invariant filter below would have dropped every identity row on an /authorize surface.
+IDENTITY_FIELD = re.compile(
+    r"(?i)(oauth|oidc|openid|saml|sso|assertion|id_token|access_token|refresh_token|"
+    r"client_id|client_secret|redirect_uri|scope|consent|issuer|\bsub\b|email_verified|"
+    r"login|logout|session|token|grant|authorize|introspect|revoke|link|provider|"
+    r"identity|principal|claims?)")
+
 MONEY_FIELD = re.compile(
     r"(?i)(price|amount|sum|total|discount|fee|balance|currency|rate|"
     r"payment|refund|transfer|top.?up|bonus|credit|points|quota)")
@@ -177,6 +185,55 @@ INVARIANTS = [
     {"id": "ownership-survives-mutation",
      "statement": "changing an object's owner/tenant is never a client-side write",
      "probe": "write owner_id/tenant_id on an update; read the object back as the old owner"},
+    # --- identity, linking and grants (added 2026-12-12) -----------------------------
+    # The money invariants above are about a ledger. These are the same question asked
+    # of an identity broker, and in the 2026-11/12 disclosure corpus they were the
+    # highest-paying single family: Homebox (CVE-2026-144598) auto-linked an OIDC
+    # identity by email with HBOX_OIDC_VERIFY_EMAIL=false, PORTA paid out 33 bugs on
+    # one broker, and this workspace proved two of these rows itself
+    # (`scope-parameter-can-be-discarded-at-mint`,
+    #  `revocation-is-not-a-remedy-if-the-mint-is-silent`).
+    # The oracle is TWO IDENTITIES in one spec, the same as IDOR — engine/class_proof.py
+    # has no `oauth`/`sso` rule, so an item here declares `**Class:** idor` or the gate
+    # grades it as "not checked".
+    {"id": "unverified-email-cannot-link",
+     "statement": "an email the IdP has not verified never links to an existing account",
+     "probe": "register at the IdP with the victim address, leave it unverified, complete "
+              "the login; read WHICH account the session lands on. Needs two identities "
+              "and an IdP whose email claim we control"},
+    {"id": "linking-key-is-issuer-sub",
+     "statement": "account linking keys on issuer+sub, never on a fallback lookup by "
+                  "email, phone or username",
+     "probe": "log in twice with the same email under two different `sub` values (two IdP "
+              "accounts, or one re-created); if both land on one local account the key is "
+              "the address, not the subject"},
+    {"id": "granted-scope-equals-requested",
+     "statement": "a token carries the scopes the request asked for and no others",
+     "probe": "mint with a narrow `scope=`, then read the token's own scope list back "
+              "from the introspection/consent endpoint — not from the request. Proven "
+              "here once: a silent token ignored `scope=` and carried 54 scopes"},
+    {"id": "revocation-survives-a-remint",
+     "statement": "revoking a grant stays revoked when the same flow is run again",
+     "probe": "revoke, then RE-FIRE the original mint; if the grant comes back, "
+              "revocation is not the remedy. Grade on the re-fire, not on the first 200"},
+    {"id": "auth-cache-expires-with-the-token",
+     "statement": "a cached authorization decision never outlives the credential it was "
+                  "made for",
+     "probe": "act once (populate the cache), let the token's `exp` pass or revoke it, "
+              "then repeat the same call within the cache window"},
+    {"id": "fail-closed-under-exhaustion",
+     "statement": "hitting a limit, timeout or deadline denies, and never falls back to "
+                  "a trusted branch",
+     "probe": "drive the documented limit (NOT availability for other users: our own "
+              "account, our own object, one connection at a time) and read WHAT the "
+              "refusal says. A branch that answers 'trusted' or 'allow' under pressure "
+              "is the finding. Park it the moment blast radius leaves our account"},
+    {"id": "anonymous-caller-adds-no-secret",
+     "statement": "a proxy, gateway or token endpoint never attaches a credential the "
+                  "caller did not present",
+     "probe": "call the proxied route with NO credential and read whether the upstream "
+              "answer is authenticated (a client_secret, service token or API key the "
+              "gateway supplied on our behalf)"},
 ]
 
 
@@ -503,7 +560,9 @@ def analyze(manifest: dict, observed: Optional[dict] = None,
         words = [w for w in re.split(r"[^a-z0-9]+", inv["id"] + " " + inv["statement"])
                  if len(w) > 3]
         score = sum(1 for w in words if w.lower() in signals)
-        if score == 0 and not MONEY_FIELD.search(signals) and not STATE_FIELD.search(signals):
+        if (score == 0 and not MONEY_FIELD.search(signals)
+                and not STATE_FIELD.search(signals)
+                and not IDENTITY_FIELD.search(signals)):
             continue
         row = dict(inv)
         row["match_score"] = max(score, 1)

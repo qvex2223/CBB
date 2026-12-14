@@ -213,6 +213,34 @@ def _live_workers(ev: dict) -> list[str]:
     return crew.live_workers(ev)
 
 
+def _live_rows(ev: dict) -> list[dict]:
+    """[{"desc", "idle_min"}] — the same lanes, with how long each has been quiet."""
+    try:
+        import crew  # type: ignore
+        return crew.live_worker_rows(ev)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _lane_rows(ev: dict) -> list[str]:
+    """One line per live lane, with the idle minutes that say whether it is still working."""
+    rows = _live_rows(ev)
+    if not rows:
+        return [f"    {d}" for d in _live_workers(ev)[:8]]
+    out = []
+    for r in rows[:8]:
+        try:
+            import crew  # type: ignore
+            floor = crew.IDLE_WORKER_MINUTES
+        except Exception:  # noqa: BLE001
+            floor = 5
+        tail = (f"  [quiet {r['idle_min']:.0f} min — DEAD, kill it once (TaskStop) and give "
+                "the slot a different lane]" if r["idle_min"] >= floor
+                else f"  [quiet {r['idle_min']:.0f} min]")
+        out.append(f"    {r['desc']}{tail}")
+    return out
+
+
 def _batch_size(ev: dict) -> int:
     """How many `Agent` calls the assistant's current message carries, this one included.
 
@@ -470,8 +498,26 @@ def gate_agent(ev: dict) -> int:
                 "(\"hunt_agents\") if the operator wants it raised — never in a brief.\n"
                 "Override (audited): put `agent-gate: override <reason>` in the prompt."
             )
+        if len(live) + batch > cap > len(live):
+            # The cap was only compared against a FULL crew and against the batch on its
+            # own, so 5 live lanes plus a batch of 3 passed all three gates and ran 8
+            # workers on a cap of 6 (the shape of the 2026-11-13 incident, from the other
+            # side). Partial overflow is not a refusal of the refill — it names how many
+            # of the lanes in this message the free slots can take.
+            free = cap - len(live)
+            rows = "\n".join(_lane_rows(ev))
+            _audit("deny-agent-overflow", ev)
+            return _deny(
+                f"AGENT GATE: {len(live)} lane(s) are running, this message carries {batch} "
+                f"more and the crew cap is {cap} ({source or 'engine/crew.py'}) on "
+                f"`{eng_name}` — {free} slot(s) are free:\n" + rows + "\n"
+                f"Re-send the TOP {free} by `cbh leads` score and keep the rest queued; refill "
+                "each slot as a lane hands back. A lane marked DEAD above is a slot you "
+                "already have: kill it once (TaskStop), then this message fits.\n"
+                "Override (audited): put `agent-gate: override <reason>` in the prompt."
+            )
         if len(live) >= cap:
-            rows = "\n".join(f"    {d}" for d in live[:8])
+            rows = "\n".join(_lane_rows(ev))
             _audit("deny-agent-cap", ev)
             return _deny(
                 f"AGENT GATE: {len(live)} workers are still running and the crew cap is {cap} "

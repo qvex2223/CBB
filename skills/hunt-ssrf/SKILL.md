@@ -339,6 +339,47 @@ http://169.254.169.254:80@evil.com/
 //169.254.169.254/
 ```
 
+### SSRF inside the allowed zone (no bypass needed)
+
+Every technique above tries to get OUT of the allowlist. The 2026-12 corpus says
+the cheaper lane is to stay INSIDE it. An allowlist written as a DNS suffix
+(`*.corp.example.com`, `*.internal.vendor.net`) is a promise about the NAME, not
+about the address it resolves to — and the zone it covers routinely holds hosts
+that answer on RFC1918 space, because that is where the fetcher's own
+infrastructure lives. No bypass, no encoding, no rebinding: a name the server
+already trusts, pointed at an internal service.
+
+The lane, in order:
+
+1. **Read the allowlist off the server, not off the docs.** The error body on a
+   rejected URL usually names the rule (`host must end in .corp.example.com`),
+   and the accepted-host list is often in the client bundle. One request.
+2. **Enumerate the zone for private A-records.** The names are public DNS, so
+   this costs the target nothing:
+   `dnsx -silent -a -resp -l names.txt` over a `subfinder`/`crt.sh` list of the
+   zone, then keep only RFC1918 / 100.64/10 / 169.254 answers. A zone with
+   `grafana.corp`, `consul.corp`, `jenkins.corp` on 10.x is the finding's whole
+   target list, and discovering it sends ZERO requests to the program.
+3. **Fetch each one through the parameter**, slowly, and read what comes back.
+   The oracle stays the OOB/response gate above — a 200 from the fetcher is not
+   an outbound request (`engine/class_proof.py` wants an OOB hit or the internal
+   service's own bytes).
+4. **Escalate on what answers.** A Spring Boot service inside the zone is the
+   top row: `/actuator/env`, `/actuator/configprops`, then `/actuator/heapdump`
+   — a heapdump is credential material, so take the SMALLEST proof that names
+   the service and stop. `cbh skill-graph hunt-springboot` for the ladder; do
+   not download a multi-hundred-MB dump "for evidence".
+
+**The scope gate decides this, not the technique.** A private address reached
+through an in-scope parameter is still a request to an asset the program may not
+have declared. `engine/scope.py` default-denies it unless the program declares
+netblocks (or `<!-- scope-mode: independent-assets -->`), and
+`CBH_PROJECT=<name> bbcurl` is what settles it — check with `--bb-dry-run`
+BEFORE the first fetch. Not declared? That is a real finding shape with a scope
+problem: write the lead, park it `**Park:** out-of-scope`, and ask the operator
+whether the program wants it. Never route around the gate because the name was
+on the app's allowlist — the app's allowlist is not the program's scope.
+
 ### TOCTOU (Time-of-Check vs Time-of-Use)
 - Validate URL → sleep → redirect to internal (race condition with DNS rebinding)
 - Register a domain with 0-TTL, rotate DNS between validation and fetch calls

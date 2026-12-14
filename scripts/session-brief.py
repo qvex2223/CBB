@@ -82,6 +82,14 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         lines.append(f"Engagement: {project.name}  ·  profile unreadable: {e}")
 
+    # A headless worker (`claude -p` with CBH_AGENT_ROLE=worker, as engine/agent.py runs
+    # one) gets this hook too, and the rest of the brief is the orchestrator's: it told the
+    # worker "orchestrator, does not fire requests" and read out another programme's pending
+    # decision (2026-12-08). A worker needs the engagement, pacing and headers only.
+    if (os.environ.get("CBH_AGENT_ROLE") or "").strip().lower() == "worker":
+        print("\n".join(lines[len(drift):]))
+        return 0
+
     # Who sends: the orchestrator plans and merges, the workers fire (crew-gate), and a
     # worker is an `Agent` subagent rather than a background process (agent-gate), so
     # the operator can open its transcript.

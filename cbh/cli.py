@@ -1919,6 +1919,11 @@ ENGINE_MODULES = {
     "caido-db": "caido_db",
     # The audit trail across ALL rotations — `grep audit.jsonl` reads one generation.
     "audit": "audit_query",
+    # Every refusal we already captured, re-read offline: a 4xx is not an empty response.
+    "denial-scan": "denial_scan",
+    # Where each credential came from and where it still answers (offline).
+    "creds": "creds",
+    "gaps": "permission_gaps",
 }
 
 
@@ -2256,6 +2261,15 @@ def main() -> int:
                     "`add`, `done --check`, `stuck --why`, `list`, `brief` (one cleanup lane)"),
         ("audit", "search the request audit trail across every rotation: "
                   "`cbh audit <url-substring> --since <iso> --count`"),
+        ("creds", "credential provenance and reach, offline: per identity its source, "
+                  "offline liveness, which hosts accepted it and which refused it, and "
+                  "what a lane may assume before it re-fires the root control"),
+        ("gaps", "what a lane was REFUSED and what would clear it: auto mode classifier "
+                 "denials, missing permission patterns, and our own gates (never widened) "
+                 "— `cbh gaps --md` renders hunt-memory/permission-gaps.md"),
+        ("denial-scan", "re-read every refusal already in the corpus, zero requests: a 4xx "
+                        "carrying an object, a PII key the family does not always carry, or a "
+                        "body that departs from its family's constant (H1 #3862641 shape)"),
         ("caido-db", "read Caido's captured history in place, read-only, zero requests: "
                      "`info`, `list --host`, `show <id> --body --decode`, `grep <re> --host`"),
         ("browser", "`browser doctor`: which engagement the browser resolved, Caido route, "

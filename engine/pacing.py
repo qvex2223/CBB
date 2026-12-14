@@ -105,6 +105,20 @@ def _memory_dir() -> Path:
         return Path.home() / ".cbh" / "hunt-memory"
 
 
+def _is_engagement(d: Path) -> bool:
+    """A programme folder, not the platform hub above it.
+
+    `Targets/<platform>/` holds one folder per programme and carries neither
+    `scope.md` nor `profile.json` of its own, but it sits directly inside `Targets`,
+    so the walk below used to return it. Measured 2026-12-12: a browser lane standing
+    in `Targets/standoff365` was handed the engagement `standoff365`, wrote
+    `Targets/standoff365/browser-state.json` and logged in to a profile at
+    `Targets/standoff365/browser-profile-firefox` — a stored session belonging to no
+    programme, with no scope.md for the gate to read and no profile.json for pacing.
+    """
+    return (d / "scope.md").is_file() or (d / PROFILE_NAME).is_file()
+
+
 def find_project_dir(start: Path | None = None) -> Path | None:
     """Locate the current engagement folder, or None if we are not in one.
 
@@ -127,25 +141,28 @@ def find_project_dir(start: Path | None = None) -> Path | None:
         try:
             from paths import targets_root  # noqa: PLC0415 - optional sibling module
             candidate = targets_root() / named
-            if candidate.is_dir():
+            if candidate.is_dir() and _is_engagement(candidate):
                 return candidate
         except Exception:  # noqa: BLE001 - fall through to the cwd walk
             pass
         for parent in [here, *here.parents]:
             candidate = parent / "Targets" / named
-            if candidate.is_dir():
+            if candidate.is_dir() and _is_engagement(candidate):
                 return candidate
         return None
-    # Nested engagements (Targets/<platform>/<program>/): the nearest folder
-    # under Targets/ that carries its own profile.json is the engagement, so a
-    # platform hub can hold one folder per program with its own scope + pacing.
+    # Nested engagements (Targets/<platform>/<program>/): the nearest folder under
+    # Targets/ that carries its own scope.md or profile.json is the engagement, so a
+    # platform hub can hold one folder per program with its own scope + pacing. The
+    # test used to be profile.json ALONE, which meant a programme folder holding only
+    # scope.md fell through to the loop below and resolved to the platform hub — the
+    # wrong engagement, with another programme's pacing.
     for parent in [here, *here.parents]:
         if parent.parent.name == "Targets":
             break
-        if (parent / PROFILE_NAME).is_file() and any(a.name == "Targets" for a in parent.parents):
+        if _is_engagement(parent) and any(a.name == "Targets" for a in parent.parents):
             return parent
     for parent in [here, *here.parents]:
-        if parent.parent.name == "Targets" and parent.is_dir():
+        if parent.parent.name == "Targets" and parent.is_dir() and _is_engagement(parent):
             return parent
     return None
 

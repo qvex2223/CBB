@@ -49,7 +49,12 @@ def scope_check(host, project):
     sc = _scope_from_md(md)
     h = host.lower().strip(".")
     # Scope.verify() returns a dict: {host, target, verdict, reason, ips, ...}
-    v = sc.verify(h)
+    # resolve=True is MANDATORY: a netblock-scoped program (e.g. acmeshop,
+    # whose names must resolve into AS49053/57073/201513/201512) can NEVER
+    # return IN-SCOPE without the DNS-resolution gate, so a verify() without it
+    # refuses every host as UNVERIFIED. Found 2026-12-12: this made ws-probe
+    # unusable on an in-scope socket.io host and stalled the lane.
+    v = sc.verify(h, resolve=True)
     verdict = v.get("verdict") if isinstance(v, dict) else v
     if str(verdict).upper() != IN_SCOPE:
         reason = (v.get("reason") if isinstance(v, dict) else None) or sc.reject_reason(h) or ""
@@ -109,6 +114,14 @@ def main():
     ap.add_argument("--origin")
     ap.add_argument("--cookie")
     ap.add_argument("--subprotocol")
+    # A WebSocket credential is usually a HEADER, not a cookie: this estate's PVZ
+    # notifier reads `X-Token`. Without this option a lane on 2026-12-12 smuggled
+    # `X-Token` by putting a CRLF inside --origin, which lands the header in the
+    # audit row's `origin` field and would let any injected value forge a whole
+    # request line. So: an explicit repeatable option, and CRLF is refused below.
+    ap.add_argument("--header", action="append", default=[], metavar="NAME: VALUE",
+                    help="extra handshake header; repeatable. A programme-mandated "
+                         "header of the same name still wins.")
     ap.add_argument("--send", action="append", default=[],
                     help="frame text; {{TOKEN}} and {{TOKEN2}} are substituted from env")
     ap.add_argument("--listen", type=float, default=6.0, help="seconds to read after last send")
@@ -129,9 +142,30 @@ def main():
              "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"]
     if args.origin:
+        if "\r" in args.origin or "\n" in args.origin:
+            sys.exit("ws-probe: refusing an --origin containing CR or LF; use --header")
         lines.append(f"Origin: {args.origin}")
+    mandated = {k.lower() for k in eng.required_headers}
+    for raw_h in args.header:
+        if "\r" in raw_h or "\n" in raw_h:
+            sys.exit("ws-probe: refusing a --header containing CR or LF (request splitting)")
+        if ":" not in raw_h:
+            sys.exit(f"ws-probe: --header needs 'Name: value', got {raw_h!r}")
+        name = raw_h.split(":", 1)[0].strip()
+        if name.lower() in mandated:
+            sys.exit(f"ws-probe: {name} is mandated by profile.json and cannot be overridden")
+        lines.append(raw_h)
+    # The programme's mandatory headers and cookies go on the handshake like on every bbcurl
+    # request. This script predates them and sent none: on hackerone/foodapp a handshake went out
+    # without `X-HackerOne-Research` (2026-12-08). A caller's own header of the same name wins
+    # nowhere: the mandate is not optional.
+    for k, v in eng.required_headers.items():
+        lines.append(f"{k}: {v}")
+    cookies = [f"{k}={v}" for k, v in eng.required_cookies.items()]
     if args.cookie:
-        lines.append(f"Cookie: {args.cookie}")
+        cookies.insert(0, args.cookie)
+    if cookies:
+        lines.append("Cookie: " + "; ".join(cookies))
     if args.subprotocol:
         lines.append(f"Sec-WebSocket-Protocol: {args.subprotocol}")
     req = "\r\n".join(lines) + "\r\n\r\n"
@@ -154,9 +188,10 @@ def main():
     for h in head.split(b"\r\n")[1:]:
         print("  " + h.decode(errors="replace"))
     mem.audit({"target": host, "tool": "wsprobe", "label": args.label,
-               "url": f"wss://{host}{args.path}", "method": "GET-UPGRADE",
+               "url": f"wss://{host}{args.path}",
+               "urls": [f"wss://{host}{args.path}"], "method": "GET-UPGRADE",
                "status": status, "origin": args.origin,
-               "cookie_sent": bool(args.cookie), "engagement": "cloudco"})
+               "cookie_sent": bool(args.cookie), "engagement": eng.name})
     if "101" not in status:
         print("no upgrade; stopping")
         return
@@ -199,8 +234,9 @@ def main():
                     shown = shown.replace(v, "<redacted>")
             print(f"  >>> {redact(shown)}")
             mem.audit({"target": host, "tool": "wsprobe", "label": args.label,
-                       "url": f"wss://{host}{args.path}", "method": "WS-FRAME",
-                       "frame": redact(shown)[:200], "engagement": "cloudco"})
+                       "url": f"wss://{host}{args.path}",
+                       "urls": [f"wss://{host}{args.path}"], "method": "WS-FRAME",
+                       "frame": redact(shown)[:200], "engagement": eng.name})
             deadline = time.time() + args.listen
         if time.time() > deadline and not pending:
             break

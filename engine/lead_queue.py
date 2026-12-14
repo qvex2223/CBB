@@ -626,7 +626,7 @@ def scan(eng: Path) -> dict:
     held = accounts_held(eng)
     eng_toks = _eng_tokens(eng)
     self_reg = bool(prof.get("self_registration", True))
-    items, closed, blocked, stalled, undeclared, needs_acct = [], 0, 0, 0, 0, []
+    items, closed, blocked, stalled, undeclared, park_open, needs_acct = [], 0, 0, 0, 0, 0, []
     needs_retry = 0
     # Graph input: `capability.item_rows` walks the SAME files `cbh chain-graph` walks —
     # findings/ included, which this queue does not rank but which supply capabilities, and
@@ -692,6 +692,19 @@ def scan(eng: Path) -> dict:
                 # such so the pile does not quietly keep its old meaning.
                 undeclared += 1
                 row["undeclared_block"] = True
+            else:
+                # The mirror case, and the one that cost two lanes on 2026-12-12: the file
+                # DECLARES a `**Park:**` reason but its status line still reads `open`,
+                # because the scout that wrote the declaration never closed the lead. The
+                # park was invisible, so two 350,000 leads were ranked #1 and #2 while their
+                # own text said every arm needs a credential nobody holds. It stays workable
+                # — a queue that hides leads on an undeclared signal is what emptied the
+                # queue on 2026-11-11 — but the row now carries the reason, so the next brief
+                # either answers it or picks another lane.
+                undecl_park = autonomy.classify(text, eng)
+                if undecl_park:
+                    park_open += 1
+                    row["park_without_closure"] = undecl_park
             if _is_stalled(text):
                 stalled += 1
                 row["stalled"] = True
@@ -732,6 +745,7 @@ def scan(eng: Path) -> dict:
             "self_registration": prof.get("self_registration", True),
             "open": items, "needs_account": unlock, "closed": closed, "blocked": blocked,
             "stalled": stalled, "needs_retry": needs_retry, "undeclared_block": undeclared,
+            "park_without_closure": park_open,
             "park_reasons": list(autonomy.retained(eng))}
 
 
@@ -766,7 +780,9 @@ def render(q: dict, top: int) -> str:
            + f"{q['blocked']} parked · {q['closed']} closed"
            + (f" · {q['stalled']} stalled (counted in workable)" if q.get("stalled") else "")
            + (f" · {q['undeclared_block']} undeclared block(s), now workable"
-              if q.get("undeclared_block") else ""),
+              if q.get("undeclared_block") else "")
+           + (f" · {q['park_without_closure']} park(s) declared on an OPEN lead"
+              if q.get("park_without_closure") else ""),
            f"accounts held: {', '.join(q['accounts_held']) or 'none'}"]
     out.append(f"\nNEXT (one deep-hunter lane each, drive to PROVEN or close):")
     for r in q["open"][:top]:
@@ -788,13 +804,18 @@ def render(q: dict, top: int) -> str:
             if r.get("register_first") else ""
         und = " · BLOCKED banner, no `**Park:**` declaration — workable, fire it" \
             if r.get("undeclared_block") else ""
+        # A park reason declared on a lead nobody closed: workable, but the lane must not
+        # rediscover the wall the file already names.
+        pwc = (f" · PARK DECLARED but status still open (`{r['park_without_closure']}`) — "
+               f"read the file's `**Park:**` line before firing") \
+            if r.get("park_without_closure") else ""
         # What this lane frees, so a worker can see it is a capability lane and not just a
         # cheap lead: the score already carries UNBLOCK_SHARE of that reward.
         unb = (f" · UNBLOCKS {r['unblocks']} workable item(s) worth "
                f"{r['unblocks_reward']:,} — this is the capability lane") \
             if r.get("unblocks") else ""
         out.append(f"  {r['score']:>8}  [{r['kind']}/{r['class']} ≤{r['reward']:,}]"
-                   f"{unb}{stale}{retry}{reg}{und}  {r['file']}")
+                   f"{unb}{stale}{retry}{reg}{und}{pwc}  {r['file']}")
         # Paid precedent for THIS lane, unasked. `cbh report-intel` was named in 103 worker
         # briefs in session a0053cc0 and run zero times, because it needs a dataset path and
         # an invented query; here the query comes from the lead file itself. A hint printed

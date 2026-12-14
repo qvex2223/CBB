@@ -66,6 +66,22 @@ Because the history is shared, **every read filters by host**: `caido_list_reque
 listing shows another programme's traffic, and evidence is cited by Caido request id, never by
 "the last request".
 
+**The HTTPQL grammar, measured against this Caido on 2026-12-12** — two lanes lost reads to
+`failed to list requests: input:3: requests Invalid HTTPQL query`, which names no field and so
+reads like a dead MCP:
+
+- `not <expr>` **does not parse.** Negate with the operator, not the expression:
+  `req.path.nlike:"%.js"`, `req.host.ncont:"static"`. `not req.path.cont:".js"` is the refusal
+  above.
+- **`req.id` is not a filterable field.** `req.id.gt:103327` is refused. To read only what is
+  newer than a known point, filter on time — `req.created_at.gt:"2026-12-11T22:46:58Z"` parses
+  and works — or page with `after: <nextCursor>`; the id is for citing a request, not selecting
+  one.
+- What is known to parse here: `req.host.eq|cont|ncont`, `req.path.cont|nlike`,
+  `req.created_at.gt|lt`, joined with `and`. Test a new field on `limit: 1` before a lane
+  depends on it, and read `cbh caido-db list --host <host>` instead when the question is "what
+  did we already capture" — zero requests, no grammar.
+
 ## When the MCP dies, and reading history without it (2026-11-30)
 
 `runtime/caido-mcp.mjs` supervises the server on the Claude Code path: if the process exits

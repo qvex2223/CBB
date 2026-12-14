@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import sys
 from datetime import datetime, timezone
@@ -473,6 +474,190 @@ CONSUMERS: Dict[str, List[str]] = {
 
 def consumers_for(vclass: str) -> List[str]:
     return CONSUMERS.get(vclass, [])
+
+
+# ---------------------------------------------------------------------------
+# siblings — a guard is a MAP, not a wall. The question a refusal asks is not
+# "can I beat this check" but "which other route reaches the same sink without
+# it". The 2026-11/12 corpus is full of the same shape:
+#   * Zimbra's fix for the permission bug covered `GrantPermissionRequest` and
+#     left `GrantRightsRequest`, an older SOAP verb on the same handler.
+#   * LiteLLM's `/v1beta/agents` passthrough shipped without the SSRF guards
+#     that the `/v1` routes had carried for two releases.
+#   * This workspace's own `unchallenged-verb-may-carry-no-selector`: OPTIONS
+#     forwarded the credential where GET was challenged.
+# So the sweep runs off the route that REFUSED us, and it is name work, not
+# payload work: each candidate costs one request and the oracle is "does this
+# one answer at all".
+# ---------------------------------------------------------------------------
+# (reason, regex on the path, replacement) — ordered by how often the corpus
+# says the sibling was the unguarded one.
+SIBLING_RULES: List[tuple] = [
+    ("version down: the guard shipped with the new major, the old one still answers",
+     r"/v(\d+)(?=/|$)", "VDOWN"),
+    ("pre-release lane: beta/alpha/internal/next routes get the feature before the guard",
+     r"/v(\d+)(?=/|$)", "VBETA"),
+    ("unversioned twin: the same handler mounted before versioning existed",
+     r"/v\d+(?:beta\d*|alpha\d*)?(?=/|$)", ""),
+    ("internal lane: the route the gateway calls, sometimes reachable from outside",
+     r"^/", "/internal/"),
+    ("gateway prefix dropped: hitting the service directly skips the gateway's check",
+     r"^/(?:api|bff|gw|gateway|public|external)(?=/)", ""),
+    ("gateway prefix added: a second mount with its own filter chain",
+     r"^/", "/api/"),
+    ("legacy suffix: struts/classic action still registered",
+     r"$", ".do"),
+    ("legacy suffix: a second registration under the old extension",
+     r"$", ".action"),
+    ("trailing-slash twin: a distinct route in several routers, distinct filters too",
+     r"/?$", "/"),
+]
+
+# A verb inside a path or a SOAP/RPC operation name. The guard was written for
+# ONE of these words; the sink usually takes all of them. Alternatives are given
+# as word sequences (`_` separates words) so the candidate can be re-cased the
+# way the original was written: `GrantPermission` -> `GrantRights`,
+# `grant_permission` -> `grant_rights`, `GRANTPERMISSION` -> `GRANTRIGHTS`.
+VERB_SYNONYMS: Dict[str, List[str]] = {
+    "grant": ["grant_rights", "set_permission", "add_permission", "share", "add_right"],
+    "permission": ["rights", "right", "acl", "access", "grant", "role"],
+    "share": ["grant", "invite", "publish", "link", "send_to"],
+    "delete": ["remove", "destroy", "purge", "archive", "trash", "unlink"],
+    "update": ["patch", "edit", "modify", "set", "save", "put"],
+    "create": ["add", "new", "insert", "register", "import"],
+    "transfer": ["move", "assign", "reassign", "change_owner", "set_owner"],
+    "export": ["download", "dump", "report", "backup", "extract"],
+    "import": ["upload", "restore", "load", "sync", "ingest"],
+    "invite": ["add_member", "add_user", "share", "send_invite"],
+    "login": ["sign_in", "auth", "authenticate", "token", "session"],
+    "logout": ["sign_out", "revoke", "end_session", "destroy_session"],
+    "verify": ["confirm", "validate", "activate", "check"],
+    "search": ["query", "find", "filter", "list", "lookup"],
+}
+
+# Nouns a verb is glued to in an RPC operation name. `GrantPermissionRequest`
+# must become `GrantRightsRequest`, never `GrantrightsPermissionRequest`: the
+# synonym replaces the verb AND the noun it already carries.
+VERB_NOUNS = ["permissions", "permission", "rights", "right", "access", "role",
+              "roles", "member", "members", "user", "users", "owner", "share",
+              "shares", "item", "items", "file", "files", "session", "sessions"]
+
+
+def _recase(words: List[str], original: str, sep: str) -> str:
+    """Write `words` the way `original` was written: camel, lower, upper, or
+    separated by whatever separator the original segment used."""
+    if original.isupper() and len(original) > 1:
+        return "".join(words).upper()
+    if sep:
+        return sep.join(words)
+    if original[:1].isupper():
+        return "".join(w[:1].upper() + w[1:] for w in words)
+    return "".join(words)
+
+
+# Methods worth one request each on a route that refused the one we sent. A
+# router that dispatches per method can carry per-method filters.
+SIBLING_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD",
+                   "PROPFIND", "TRACE"]
+
+
+def _version_down(path: str) -> List[tuple]:
+    out = []
+    for m in re.finditer(r"/v(\d+)(?=/|$)", path):
+        n = int(m.group(1))
+        for lower in range(n - 1, 0, -1):
+            out.append((path[:m.start()] + f"/v{lower}" + path[m.end():],
+                        f"version down: /v{n} -> /v{lower}, the guard may have shipped "
+                        f"with /v{n} only"))
+        for tag in ("beta", "beta1", "alpha", "internal", "next"):
+            out.append((path[:m.start()] + f"/v{n}{tag}" + path[m.end():],
+                        f"pre-release lane: /v{n}{tag} gets the feature before the guard "
+                        f"(LiteLLM /v1beta/agents shipped without the /v1 SSRF checks)"))
+    return out
+
+
+def siblings(path: str, method: str = "", limit: int = 0) -> List[Dict]:
+    """Routes that may reach the same sink as `path` without its guard.
+
+    Pure name work: no requests, no network, no state. Each row is one request
+    to fire, and the oracle is whether that route answers AT ALL — a 404 is an
+    answer, a 200 or a differently-shaped refusal is the lane.
+    """
+    path = (path or "/").split("?")[0].split("#")[0]
+    if not path.startswith("/"):
+        path = "/" + path
+    out: List[Dict] = []
+    seen = {path}
+
+    def add(cand: str, reason: str, meth: str = "") -> None:
+        cand = re.sub(r"/{2,}", "/", cand) or "/"
+        key = (meth + " " + cand).strip()
+        if cand == path and not meth:
+            return
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"path": cand, "method": meth or (method or "").upper(),
+                    "reason": reason})
+
+    for cand, reason in _version_down(path):
+        add(cand, reason)
+
+    # Verb synonyms. A guard written for one word is the Zimbra
+    # GrantPermissionRequest / GrantRightsRequest shape, and it is the single
+    # highest-yield row here, so it is offered first.
+    low = path.lower()
+    for word, alts in VERB_SYNONYMS.items():
+        i = low.find(word)
+        if i < 0:
+            continue
+        end = i + len(word)
+        # Swallow a separator and the noun the verb is glued to, if any, so the
+        # replacement does not leave the old noun standing beside the new one.
+        sep = ""
+        j = end
+        if j < len(path) and path[j] in "_-.":
+            sep, j = path[j], j + 1
+        for noun in VERB_NOUNS:
+            if low[j:j + len(noun)] == noun:
+                end = j + len(noun)
+                break
+        span = path[i:end]
+        for alt in alts:
+            cand = path[:i] + _recase(alt.split("_"), span, sep) + path[end:]
+            add(cand,
+                f"verb synonym: the guard names `{span}`, the sink probably takes "
+                f"this twin too (Zimbra fixed GrantPermissionRequest and left "
+                f"GrantRightsRequest)")
+
+    for reason, pat, repl in SIBLING_RULES:
+        if repl in ("VDOWN", "VBETA"):
+            continue
+        try:
+            cand = re.sub(pat, repl, path, count=1)
+        except re.error:
+            continue
+        if cand and cand != path:
+            add(cand, reason)
+
+    # Case and separator twins: a filter matching on a literal path is defeated
+    # by the router's own normalisation, which is not the filter's.
+    if re.search(r"[A-Z]", path):
+        add(path.lower(), "case twin: the filter matched a literal, the router lowercases")
+    if "_" in path:
+        add(path.replace("_", "-"), "separator twin: snake route, kebab filter")
+    if "-" in path:
+        add(path.replace("-", "_"), "separator twin: kebab route, snake filter")
+
+    if method:
+        for m in SIBLING_METHODS:
+            if m == method.upper():
+                continue
+            add(path, f"method twin: {method.upper()} was refused; a router that "
+                      f"dispatches per method can filter per method too "
+                      f"(`unchallenged-verb-may-carry-no-selector`)", m)
+
+    return out[:limit] if limit else out
 
 
 def _now() -> str:
@@ -1076,6 +1261,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("consumers", help="what turns a primitive of this class into impact")
     p.add_argument("vclass")
 
+    p = sub.add_parser("siblings", help="routes that may reach the same sink as a route "
+                                        "that refused us, without its guard")
+    p.add_argument("path", help="the path that refused us, e.g. /api/v2/items/7/share")
+    p.add_argument("--method", default="", help="the method that was refused, to get the "
+                                                "per-method twins too")
+    p.add_argument("--limit", type=int, default=0)
+
     args = ap.parse_args(argv)
 
     if args.cmd == "seed":
@@ -1116,6 +1308,32 @@ def main(argv=None) -> int:
             for c in consumers_for(v["class"]):
                 print(f"  -> {c}")
             print("  run /chain on it; add a `**Chain:** needs `x` · gives `y`` line to the write-up")
+        if v["status"] in ("dead", "refuted"):
+            print("A refusal is a MAP: before you call this surface closed, sweep the "
+                  "siblings that reach the same sink without this guard — "
+                  "`cbh vectors siblings <path> --method <verb>`")
+    elif args.cmd == "siblings":
+        rows = siblings(args.path, args.method, args.limit)
+        print(f"siblings of {args.method.upper() + ' ' if args.method else ''}{args.path} "
+              f"— {len(rows)} candidate(s), one request each")
+        for r in rows:
+            head = f"  {r['method'] + ' ' if r['method'] else ''}{r['path']}"
+            print(head)
+            print(f"        {r['reason']}")
+        print()
+        print("A guard is a map, not a wall: the oracle is whether the route answers AT "
+              "ALL, so fire each one unauthenticated AND with the lane's own identity and "
+              "compare the SHAPE of the refusal, not the status. A route that refuses "
+              "differently from the guarded one is reaching a different filter chain — "
+              "that is the lane. Scope first: a prefix candidate can land on a host or "
+              "path the program does not cover.")
+        if any(w in args.path.lower()
+               for w in ("delete", "remove", "purge", "transfer", "grant", "share",
+                         "invite", "revoke", "update", "create")):
+            print("This route carries a state-changing verb, so every synonym above is "
+                  "one too: fire them on OUR OWN throwaway object only, one at a time, "
+                  "and read the object back. A synonym that turns out to be the "
+                  "unguarded twin can delete or publish for real.")
     elif args.cmd == "rotate":
         muts = mutations_for(args.vclass)
         tried = {int(i) for i in args.tried.split(",") if i.strip().isdigit()}

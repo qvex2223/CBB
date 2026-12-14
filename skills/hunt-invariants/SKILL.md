@@ -37,6 +37,38 @@ manifest actually shows. The complete list:
 | `terminal-state-is-terminal` | cancelled/refunded/settled do not move again | repeat the transition on a terminal object |
 | `ownership-survives-mutation` | owner/tenant is never a client-side write | write `owner_id` on an update; read as the old owner |
 
+### Identity, linking and grants (added 2026-12-12)
+
+The rows above ask a ledger whether it can be made inconsistent. These ask the same
+of an identity broker, and in the 2026-11/12 disclosure corpus that was the
+highest-paying single family — PORTA paid 33 bugs on one broker, Homebox
+(CVE-2026-144598) auto-linked an OIDC identity by email address with
+`HBOX_OIDC_VERIFY_EMAIL=false`, and two of these rows were proven in this workspace.
+
+| Invariant | Statement | Probe |
+|---|---|---|
+| `unverified-email-cannot-link` | an unverified IdP email never links to an existing account | register at the IdP with the victim address, leave it unverified, finish the login, read which account the session lands on |
+| `linking-key-is-issuer-sub` | linking keys on issuer+sub, never a fallback lookup by email/phone/username | log in twice with one email under two different `sub` values; both landing on one local account means the key is the address |
+| `granted-scope-equals-requested` | a token carries the scopes asked for and no others | mint with a narrow `scope=`, then read the token's own scope list off introspection/consent, not off the request |
+| `revocation-survives-a-remint` | revoking stays revoked when the same flow runs again | revoke, then re-fire the original mint; grade on the re-fire, never on the first 200 |
+| `auth-cache-expires-with-the-token` | a cached decision never outlives the credential it was made for | act once to populate the cache, let `exp` pass or revoke, repeat the same call inside the cache window |
+| `fail-closed-under-exhaustion` | a limit, timeout or deadline denies and never falls back to a trusted branch | drive the documented limit on our own account and read what the refusal says |
+| `anonymous-caller-adds-no-secret` | a proxy or token endpoint never attaches a credential the caller did not present | call the proxied route with no credential; read whether the upstream answer is authenticated |
+
+**Declare `**Class:** idor` on an item from this block.** `engine/class_proof.py` has no
+`oauth` or `sso` rule, so an item titled as an SSO bug is graded "not checked" and passes
+the gate saying nothing. The oracle these rows actually need is IDOR's — **two identities
+in one spec** — because every one of them is proven by showing that identity A's request
+reached identity B's state. `granted-scope-equals-requested` and
+`fail-closed-under-exhaustion` are the two exceptions: their oracle is the server's own
+read-back of what it granted (`**Class:** secret_exposure` when the extra scope reads
+data, otherwise state the oracle in the write-up).
+
+`fail-closed-under-exhaustion` is the one row with a blast-radius problem. Drive the limit
+on our own account, our own object, one connection at a time; the moment the pressure could
+reach another user or the host's availability, stop and park it `**Park:** availability`.
+Proving the fallback branch exists is the finding — exhausting the service is not.
+
 ## The probe shape, always the same
 
 ```

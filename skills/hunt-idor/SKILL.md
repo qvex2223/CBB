@@ -297,6 +297,31 @@ done
 
 ---
 
+## A refusal is a response — read its body
+
+HackerOne #3862641 ($15 000, disclosed 2026-12) is one request: a report endpoint
+answered `422 You do not have the appropriate access to this resource` **and
+serialized the private report in the same body**. The authorization check ran, the
+answer was "no", and the handler still rendered the object it had already loaded —
+error-first serialization composing the model into the envelope.
+
+So a 4xx is never logged as "blocked" on its byte count alone. On every refusal:
+
+- **Read the body.** A denial carrying `title`, `owner`, `created_at`, `amount`,
+  `members` — content keys, not envelope keys (`error`, `code`, `message`,
+  `detail`) — is the finding, and the status line is cosmetic.
+- **Compare it against the family.** The same route's refusals are normally one
+  constant. A refusal that departs from that constant loaded something the others
+  did not. `cbh denial-scan` does this over every refusal already in the corpus —
+  zero new requests — and ranks what carries an object, a PII key the family does
+  not always carry, or a body that departs from its family's size.
+- **Fire the two arms that name it.** The same request as the second identity, and
+  the same request with an invented id. If the real id's denial is fatter than the
+  invented id's, the denial is reading the object. That is the IDOR oracle, on a
+  4xx.
+- **A richer error is itself the comparison axis.** Verbose on one id, terse on
+  another, is an existence oracle at minimum — see `hunt-differential`.
+
 ## A 404 Does Not Close The Lead
 
 A direct read answering `404` is routinely written up as "no access" and the lead is closed. It

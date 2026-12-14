@@ -674,6 +674,12 @@ def main() -> int:
     row = {"urls": [u for u, _ in targets], "method": targets[0][1], "tool": tool,
            "waited_seconds": round(waited, 2), "transport": "mcp",
            "requests": len(targets)}
+    # Which identity the lane is browsing as, so `cbh creds` can read "where does this
+    # credential answer" off the record instead of off a worker's memory. Name only.
+    _acct = (os.environ.get("CBH_BROWSER_ACCOUNT")
+             or os.environ.get("CBH_ACCOUNT") or "").strip()[:60]
+    if _acct:
+        row["fired_as"] = _acct   # not "account": that key is in the PII scrub set
     if server == "caido" and name in CAIDO_RACE_SENDERS:
         # Race bursts leave through raw sockets inside the MCP server, so Caido's own
         # history never sees them. This audit row is the only record they happened.

@@ -44,6 +44,21 @@ done
 
 ## Phase 2 — Actuator Endpoint Enumeration
 
+**Reached through an SSRF parameter instead of directly?** Then the host is
+inside the fetcher's allowed zone and every request below goes through that
+parameter, one at a time, with `hunt-ssrf`'s oracle still in force: the proof is
+the actuator JSON coming back (or an OOB hit), never the fetcher's own 200. Read
+`hunt-ssrf`'s "SSRF inside the allowed zone" section first, and settle scope with
+`CBH_PROJECT=<name> bbcurl --bb-dry-run` before the first fetch — a private
+address is default-denied unless the program declared netblocks.
+
+Order the endpoints by proof-per-byte there: `env` and `configprops` name the
+service and show masked credential keys in a few KB; `mappings` gives the route
+table. `heapdump` is hundreds of MB of credential material — it is the LAST
+request, it is only taken when a report needs it, and the evidence is the first
+bytes plus the `Content-Length`, not the file.
+
+
 ```bash
 BASE="https://$TARGET/actuator"
 

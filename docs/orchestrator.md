@@ -122,6 +122,18 @@ Regression tests: `python3 -m unittest discover -s tests` after touching `engine
     is the cleanup lane (agent-gate lets it through on a closed lead).
   - The plan quota is already in the crew cap (`cbh crew`). Do not hold a slot for the reset.
   - A free slot with no lead takes a census scout now, not after another lane hands back.
+  - **A refusal is never a question.** A classifier denial or a missing permission pattern is
+    written to `hunt-memory/permission-gaps.jsonl` with what it was for and what would clear it
+    (`scripts/gap-log.py` on failure, plus a transcript scan at every Stop, because the
+    classifier refuses with a tool RESULT that raises no hook). Keep going on the next arm or
+    the next lane; put `cbh gaps` in the hand-back at the end of the session instead of asking
+    mid-hunt. 86 such denials in the 2026-12-12 census, 59 of them `Agent` spawns that never
+    started.
+  - **`cbh crew --refill --busy <live>`** names the lane for each free slot, in `cbh leads`
+    order, so a slot never waits for the next turn to be filled. The stop gate's push prints
+    the same `NEXT:` lines, and a lane quiet past `crew.IDLE_WORKER_MINUTES` (5) is printed as
+    `DEAD LANE`: kill it once with `TaskStop` — that slot is already yours, and waiting out
+    `STALE_WORKER_MINUTES` (20) holds it for a lane that has stopped firing.
 - **Arming:** a plain hunting order ("начни хантить X", "start hunting") arms analysis mode
   (`scripts/hunt-arm.py` under Claude Code, `cbh hunt-start` elsewhere); "стоп охота" /
   "stop hunting" disarms. Questions never arm it.
@@ -130,8 +142,16 @@ Regression tests: `python3 -m unittest discover -s tests` after touching `engine
   Launch the whole crew in ONE message and keep every slot filled from the queue.
   **`agent-gate` holds the cap now** (2026-11-13: a session ran 7 lanes against
   `"hunt_agents": 3`): a spawn is denied while the crew is full, a single message carrying more
-  lanes than the cap is denied as a batch, and a brief whose every `leads/`/`primitives/`
+  lanes than the cap is denied as a batch, a message whose lanes plus the LIVE ones would pass
+  the cap is denied as an overflow and says how many of them to re-send (operator directive
+  2026-12-12; before it the sum was never checked, so 5 live lanes plus a batch of 3 ran 8
+  workers on a cap of 6), and a brief whose every `leads/`/`primitives/`
   file is already closed is denied — pick the lane from `cbh leads`, never from `ls leads/`.
+  **The crew is 6 and the quota ladder no longer walks it down** (operator directive
+  2026-12-12, `crew.DEFAULT_IGNORE_QUOTA_LADDER`): the cut it would have made still prints as
+  a note, an engagement puts the taper back with `"hunt_agents_ignore_quota_ladder": false`,
+  and a lower `"hunt_agents"` (redprog/brandb 3, tumar/brokerc 3) still wins. The quota stays
+  finite — when it runs out the crew stops mid-wave instead of tapering.
   Nothing a worker backgrounds may outlive its hand-back: a background job that ends later
   revives the finished worker and holds its crew slot until it does (measured: 106 minutes).
   **Spawn a ROLE, not `general-purpose`:** `deep-hunter` (one lead to proof or refutation) ·

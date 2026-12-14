@@ -78,6 +78,11 @@ const ctx = await browserType.launchPersistentContext(profileDir, {
 });
 console.log(`ENGINE        ${engine}`);
 console.log(`BROWSER       ${chromeBin || `playwright bundled ${engine}`}`);
+// A cookie of that name already in the profile is NOT a login: a stale session left
+// in the profile made this window close on open (buyer2, 2026-12-08) while the site
+// still showed /security/login. Only a value that was not there before counts.
+const before = new Set((await ctx.cookies().catch(() => []))
+  .filter(c => c.name === COOKIE).map(c => `${c.domain}|${c.value}`));
 const page = ctx.pages()[0] || await ctx.newPage();
 await page.goto(startUrl, { waitUntil: 'domcontentloaded' }).catch(e => console.error('goto:', e.message));
 
@@ -85,12 +90,13 @@ console.log(`WINDOW OPEN   ${startUrl}`);
 if (engine === 'chromium') console.log(`CDP           http://127.0.0.1:${port}`);
 console.log(`PROFILE       ${profileDir}`);
 console.log(`WAITING for a '${COOKIE}' cookie — type the credentials in the window.`);
+if (before.size) console.log(`STALE         ${before.size} '${COOKIE}' cookie(s) already in the profile — waiting for a NEW value, so log in again (log out first if the site shows you as logged in).`);
 
 const deadline = Date.now() + waitMs;
 let logged = false;
 while (Date.now() < deadline) {
   const cookies = await ctx.cookies().catch(() => []);
-  if (cookies.some(c => c.name === COOKIE)) { logged = true; break; }
+  if (cookies.some(c => c.name === COOKIE && !before.has(`${c.domain}|${c.value}`))) { logged = true; break; }
   await new Promise(r => setTimeout(r, 3000));
 }
 

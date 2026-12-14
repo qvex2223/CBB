@@ -97,6 +97,17 @@ def stuck(eng: Path, item_id: str, why: str) -> dict:
     return _append(eng, {"op": "stuck", "id": item_id, "ts": _now(), "why": why.strip()})
 
 
+# A cleanup lane that has tried the same object this many times has measured that it
+# cannot go: 2026-12-12 on standoff365/acmeshop four items stood at 12 attempts each,
+# 220 attempts over 38 items, and `brief()` was 122 451 characters — every one of those
+# attempts re-read to the next lane, which then spent requests re-discovering the same
+# wall. Past the cap an item stays in `list` and in the ledger, is still never handed to
+# the operator, and is simply no longer briefed or counted as outstanding work.
+PARK_AFTER_ATTEMPTS = 4
+# How many of an item's earlier attempts the brief repeats, newest last.
+BRIEF_ATTEMPTS = 2
+
+
 def open_items(eng: Path) -> list[dict]:
     """Every added item with no `done` row, with its `stuck` attempts attached."""
     items: dict[str, dict] = {}
@@ -111,22 +122,42 @@ def open_items(eng: Path) -> list[dict]:
     return list(items.values())
 
 
+def parked(items: list[dict]) -> list[dict]:
+    """Items whose attempts have reached the cap: measured undeletable, not briefed."""
+    return [i for i in items if len(i.get("attempts") or []) >= PARK_AFTER_ATTEMPTS]
+
+
+def workable(items: list[dict]) -> list[dict]:
+    return [i for i in items if len(i.get("attempts") or []) < PARK_AFTER_ATTEMPTS]
+
+
 def summary_line(eng: Path) -> str:
     """One line for the session brief / stop gate; "" when nothing is outstanding."""
     try:
         items = open_items(Path(eng))
     except Exception:  # noqa: BLE001
         return ""
-    if not items:
-        return ""
-    accts = sorted({i.get("account") or "?" for i in items})
-    return (f"CLEANUP: {len(items)} object(s) our lanes created are still live "
-            f"(accounts: {', '.join(accts)}) — `cbh cleanup brief {Path(eng).name}` is the lane. "
+    live = workable(items)
+    held = parked(items)
+    if not live:
+        if not held:
+            return ""
+        return (f"CLEANUP: nothing workable — {len(held)} object(s) have been tried "
+                f"{PARK_AFTER_ATTEMPTS}+ times each and no delete route was found "
+                f"(`cbh cleanup list {Path(eng).name}`). They are not the operator's to clear.")
+    accts = sorted({i.get("account") or "?" for i in live})
+    tail = (f"; {len(held)} more parked at {PARK_AFTER_ATTEMPTS}+ failed attempts"
+            if held else "")
+    return (f"CLEANUP: {len(live)} object(s) our lanes created are still live "
+            f"(accounts: {', '.join(accts)}){tail} — "
+            f"`cbh cleanup brief {Path(eng).name}` is the lane. "
             "Deleting them is ours, never the operator's.")
 
 
 def brief(eng: Path) -> str:
-    items = open_items(eng)
+    all_items = open_items(eng)
+    items = workable(all_items)
+    held = parked(all_items)
     if not items:
         return ""
     lines = [
@@ -152,8 +183,20 @@ def brief(eng: Path) -> str:
             lines.append(f"      delete: {i['delete']}")
         if i.get("lead"):
             lines.append(f"      created by: {i['lead']}")
-        for a in i.get("attempts") or []:
+        att = i.get("attempts") or []
+        for a in att[-BRIEF_ATTEMPTS:]:
             lines.append(f"      tried before: {a}")
+        if len(att) > BRIEF_ATTEMPTS:
+            lines.append(f"      ({len(att) - BRIEF_ATTEMPTS} earlier attempt(s) not repeated "
+                         f"here — `cbh cleanup list {eng.name}` has them all)")
+    if held:
+        lines += [
+            "",
+            f"NOT in this lane: {len(held)} item(s) have been tried "
+            f"{PARK_AFTER_ATTEMPTS}+ times each with no delete route found. Do not re-attempt "
+            "them; they stay in the ledger. If you learn a route that would work, say so in the "
+            "hand-back instead of firing at them again.",
+        ]
     return "\n".join(lines)
 
 

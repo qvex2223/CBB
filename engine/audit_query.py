@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,15 +39,50 @@ def rows(memdir=None):
                     yield r
 
 
+def _ts(value: str):
+    """Parse an audit timestamp or a --since/--until bound into an aware datetime.
+
+    These were compared as plain STRINGS until 2026-12-12, and a bound written
+    the obvious way silently dropped rows: a lane built `--since` from
+    `date -u +%Y-%m-%dT%H:%M:%SZ`, and because "Z" sorts after ".", every row
+    inside that same second ("…:45.637563+00:00") compared as EARLIER than the
+    bound and was skipped. The lane read 34 rows for 36 requests and could not
+    tell an under-recording audit from a bad bound. A bound with an offset
+    ("+05:00") was wrong the same way, in whole hours.
+
+    Naive values are read as UTC, which is what every writer here emits.
+    Anything unparseable returns None and the caller falls back to the old
+    string compare, so a partial bound keeps behaving as a prefix.
+    """
+    value = value.strip()
+    if not value:
+        return None
+    if value.endswith(("Z", "z")):
+        value = value[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _before(ts: str, bound: str) -> bool:
+    """Is this row's timestamp earlier than the bound? Times first, text second."""
+    a, b = _ts(ts), _ts(bound)
+    if a is not None and b is not None:
+        return a < b
+    return ts < bound
+
+
 def match(r: dict, a) -> bool:
     if a.engagement and a.engagement.split("/")[-1] != str(r.get("engagement") or "").split("/")[-1]:
         return False
     if a.source and r.get("source") != a.source:
         return False
     ts = str(r.get("timestamp") or "")
-    if a.since and ts < a.since:
+    if a.since and _before(ts, a.since):
         return False
-    if a.until and ts >= a.until:
+    if a.until and not _before(ts, a.until):
         return False
     if a.needle:
         hay = " ".join(map(str, (r.get("urls") or []))) + " " + str(r.get("command") or "")

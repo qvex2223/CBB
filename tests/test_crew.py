@@ -134,24 +134,44 @@ class OperatorOverride(_Patched):
 
 
 class QuotaShrinksTheCrew(_Patched):
-    """Operator directive 2026-11-20: six by default, fewer as the plan runs down."""
+    """Operator directive 2026-11-20: six by default, fewer as the plan runs down —
+    SUPERSEDED for the default by the directive of 2026-12-12 ("нужно что бы всегда по 6
+    агентов работало"). The ladder's arithmetic is unchanged and still decides for an
+    engagement that opts back in with `"hunt_agents_ignore_quota_ladder": false`; what
+    changed is that no engagement is tapered unless it asks to be. The cut it would have
+    made still prints as a note, which `TheQuotaLadderCanBeOptedOutOfPerEngagement` pins.
+    """
+
+    TAPER = {"hunt_agents_ignore_quota_ladder": False}
 
     def test_the_ladder_walks_down_one_worker_at_a_time(self):
-        got = [self.plan(0.1, credits=c)["agents"] for c in (95, 50, 45, 35, 25, 15, 5)]
+        got = [self.plan(0.1, profile=self.TAPER, credits=c)["agents"]
+               for c in (95, 50, 45, 35, 25, 15, 5)]
         self.assertEqual([6, 6, 5, 4, 3, 2, 1], got)
+
+    def test_the_ladders_own_arithmetic_is_untouched(self):
+        self.assertEqual([C.quota_ceiling(c) for c in (95, 50, 45, 35, 25, 15, 5)],
+                         [None, None, 5, 4, 3, 2, 1])
+
+    def test_the_default_no_longer_tapers(self):
+        got = [self.plan(0.1, credits=c)["agents"] for c in (95, 50, 45, 35, 25, 15, 5)]
+        self.assertEqual([6] * 7, got)
 
     def test_the_crew_never_grows_as_the_quota_falls(self):
         got = [self.plan(0.1, credits=float(c))["agents"] for c in range(100, -1, -5)]
         self.assertEqual(got, sorted(got, reverse=True))
 
     def test_a_critical_window_cuts_it_to_one(self):
-        p = self.plan(0.1, credits=5.0)
+        p = self.plan(0.1, profile=self.TAPER, credits=5.0)
         self.assertEqual(1, p["agents"])
         self.assertTrue(any("drain the quota" in n for n in p["notes"]))
 
     def test_the_ladder_never_raises_an_operator_number(self):
         self.assertEqual(2, self.plan(0.1, {"hunt_agents": 2}, credits=95.0)["agents"])
-        self.assertEqual(2, self.plan(0.1, {"hunt_agents": 6}, credits=15.0)["agents"])
+        self.assertEqual(2, self.plan(0.1, {"hunt_agents": 6, **self.TAPER},
+                                      credits=15.0)["agents"])
+        # And a number the operator pinned LOW is not raised by the new default either.
+        self.assertEqual(2, self.plan(0.1, {"hunt_agents": 2}, credits=15.0)["agents"])
 
     def test_an_unreadable_quota_never_blocks_a_hunt(self):
         self.assertEqual(C.MAX_WORKERS, self.plan(0.1, credits=None)["agents"])
@@ -339,8 +359,17 @@ class TheQuotaLadderCanBeOptedOutOfPerEngagement(_Patched):
     The opt-out is per-engagement on purpose: editing QUOTA_LADDER would raise the crew on
     every other engagement and every later session too."""
 
-    def test_the_ladder_still_cuts_when_the_flag_is_absent(self):
+    def test_an_absent_flag_now_means_no_cut(self):
+        """Operator directive 2026-12-12: the workspace default IS the opt-out, so the
+        flag has to be set to `false` to get the taper back. Before that directive this
+        same case asserted 4."""
         p = self.plan(0.5, profile={"hunt_agents": 6}, credits=31.0, in_process=True)
+        self.assertEqual(p["agents"], 6)
+        self.assertTrue(C.DEFAULT_IGNORE_QUOTA_LADDER)
+
+    def test_the_ladder_cuts_when_an_engagement_opts_back_in(self):
+        p = self.plan(0.5, credits=31.0, in_process=True, profile={
+            "hunt_agents": 6, "hunt_agents_ignore_quota_ladder": False})
         self.assertEqual(p["agents"], 4, "31% of the plan left is the (30, 4) rung")
 
     def test_the_flag_keeps_the_full_crew(self):

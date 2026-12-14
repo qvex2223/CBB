@@ -73,6 +73,14 @@ NON_CLAUDE_AGENTS = 6
 # None on the top rung = no cut: with half the plan left an operator's "hunt_agents": 8
 # stands as written.
 QUOTA_LADDER = ((50, None), (40, 5), (30, 4), (20, 3), (10, 2), (0, 1))
+# Operator directive 2026-12-12 ("нужно что бы всегда по 6 агентов работало"): the ladder
+# no longer walks the crew down on its own. It still PRINTS the cut it would have made, so
+# the quota is visible; an engagement that wants the taper back sets
+# "hunt_agents_ignore_quota_ladder": false in its own profile.json. The ladder was what
+# made a crew of 6 run as 5 and then 4 as the week filled up (363 AGENT GATE denials,
+# census 2026-12-12), with the orchestrator reading the cut as "the slot is taken".
+# The quota is still finite: when it runs out the crew stops mid-wave rather than tapering.
+DEFAULT_IGNORE_QUOTA_LADDER = True
 CRITICAL_QUOTA_PCT = 10    # below this the crew is one
 
 
@@ -214,7 +222,7 @@ def plan(project: str = "", credits_pct: float | None = -1.0,
     if override is not None:
         agents = max(1, min(HARD_MAX, override))
         source = (f"default {override} (operator directive 2026-11-20; set \"hunt_agents\" "
-                  "in profile.json to change; the quota ladder walks it down)" if default_used
+                  "in profile.json to change)" if default_used
                   else f'"hunt_agents": {override} in profile.json (operator override)')
         if agents > budget_useful:
             notes.append(f"the budget only feeds {budget_useful}: the extra "
@@ -253,11 +261,18 @@ def plan(project: str = "", credits_pct: float | None = -1.0,
     # per-engagement on purpose — editing QUOTA_LADDER itself would silently raise the crew
     # on every other engagement and every later session, which is not what was asked. The
     # ladder still prints, so the cut it WOULD have made stays visible in the note.
-    if ceiling is not None and ceiling < agents and eng.profile.get(
-            "hunt_agents_ignore_quota_ladder"):
+    ignore_ladder = eng.profile.get("hunt_agents_ignore_quota_ladder")
+    ladder_source = '"hunt_agents_ignore_quota_ladder" in profile.json (operator directive 2026-11-23)'
+    if ignore_ladder is None:
+        ignore_ladder = DEFAULT_IGNORE_QUOTA_LADDER
+        ladder_source = ("the workspace default DEFAULT_IGNORE_QUOTA_LADDER (operator "
+                         "directive 2026-12-12: always 6; set "
+                         '"hunt_agents_ignore_quota_ladder": false in profile.json to '
+                         "taper this engagement with the quota)")
+    if ceiling is not None and ceiling < agents and ignore_ladder:
         notes.append(f"quota ladder would allow {ceiling}, overridden to {agents} by "
-                     '"hunt_agents_ignore_quota_ladder" in profile.json (operator '
-                     "directive 2026-11-23); the quota is still finite - when it runs "
+                     + ladder_source
+                     + "; the quota is still finite - when it runs "
                      "out the crew stops mid-wave rather than tapering")
         ceiling = None
     if ceiling is not None and ceiling < agents:  # None: top rung or quota unknown
@@ -327,7 +342,40 @@ def main(argv=None) -> int:
         description="how many workers this engagement's pacing budget can actually feed")
     ap.add_argument("--project", default="", help="engagement name, may be nested")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--refill", action="store_true",
+                    help="which lanes the free slots take, in queue order "
+                         "(--busy N: how many slots are already filled)")
+    ap.add_argument("--busy", type=int, default=0,
+                    help="live lanes right now; only the free slots get a lane named")
     a = ap.parse_args(argv)
+    if a.refill:
+        r = refill_plan({}, a.project)
+        if r.get("engagement") is None:
+            print("no engagement resolved — nothing to refill")
+            return 1
+        cap = int(r["cap"])
+        free = max(0, cap - max(0, a.busy))
+        if a.json:
+            print(json.dumps({**r, "live": a.busy, "free": free,
+                              "lanes": r["lanes"][:free]}, ensure_ascii=False, indent=1,
+                             default=str))
+            return 0
+        print(f"{r['engagement']}: cap {cap}, {a.busy} busy -> {free} free slot(s)")
+        if not free:
+            print("  crew full — nothing to dispatch until a lane hands back")
+            return 0
+        for lane in r["lanes"][:free]:
+            reg = (f"  [REGISTER FIRST: {lane['register_first']}]"
+                   if lane.get("register_first") else "")
+            print(f"  NEXT  {lane['file']}  (score {lane.get('score')}){reg}")
+        short = free - len(r["lanes"][:free])
+        if short > 0:
+            print(f"  {short} free slot(s) with no lead left: that slot is a census — ONE "
+                  "scout on the next 15-30 in-scope hosts")
+        if r.get("needs_account"):
+            print(f"  ({r['needs_account']} item(s) wait on an account — `cbh leads` names "
+                  "which, and a programme that allows self-registration gets ONE lane for it)")
+        return 0
     p = plan(a.project)
     if a.json:
         print(json.dumps(p, ensure_ascii=False, indent=1, default=str))
@@ -359,6 +407,93 @@ def main(argv=None) -> int:
 # meta file says: a killed agent's meta keeps neither `finished` nor `stoppedByUser`
 # (measured 2026-11-13 — two lanes killed at the session's end look exactly like this).
 STALE_WORKER_MINUTES = 20
+
+
+# A lane that has fired nothing for this long is not working: root AGENTS.md calls it dead
+# and says to kill it once and give the slot a different lane. It still COUNTS as live
+# until STALE_WORKER_MINUTES, because only the operator's own session can kill it — the
+# number is what the gate prints next to the lane so the slot is not sat on for 20 minutes.
+IDLE_WORKER_MINUTES = 5
+
+
+def live_worker_rows(ev: dict) -> list[dict]:
+    """[{"desc", "idle_min"}] for every worker of this session still running.
+
+    Same source and same staleness rule as `live_workers`, plus how long each lane's
+    transcript has been quiet: a slot held by a lane that stopped firing is a slot the
+    orchestrator must take back, and it cannot see that from a description alone.
+    """
+    tp = ev.get("transcript_path") or ""
+    sid = ev.get("session_id") or ""
+    if not tp or not sid:
+        return []
+    subagents = Path(tp).parent / sid / "subagents"
+    if not subagents.is_dir():
+        return []
+    now = time.time()
+    rows: list[dict] = []
+    for meta_path in sorted(subagents.glob("*.meta.json")):
+        try:
+            meta = json.loads(meta_path.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if meta.get("finished") or meta.get("stoppedByUser"):
+            continue
+        jsonl = meta_path.with_name(meta_path.name.replace(".meta.json", ".jsonl"))
+        try:
+            idle = (now - jsonl.stat().st_mtime) / 60.0
+        except OSError:
+            continue
+        if idle > STALE_WORKER_MINUTES:
+            continue
+        rows.append({"desc": str(meta.get("description") or meta_path.stem)[:60],
+                     "idle_min": round(idle, 1)})
+    return rows
+
+
+def refill_plan(ev: dict, project: str = "", start: str = "") -> dict:
+    """What the orchestrator must do with the slots it is NOT using.
+
+    Reads the cap from `plan()` and the live lanes from `live_worker_rows()`, then names
+    the next lanes from the SAME queue `cbh leads` prints, so a free slot arrives with the
+    lane already chosen. `dead` is the subset of live lanes quiet past IDLE_WORKER_MINUTES:
+    their slots are free in practice and the orchestrator must kill them once (TaskStop)
+    rather than wait out STALE_WORKER_MINUTES.
+    """
+    out: dict = {"cap": 0, "live": 0, "free": 0, "dead": [], "lanes": [], "engagement": None}
+    try:
+        p = plan(project, start=start)
+    except Exception:  # noqa: BLE001
+        return out
+    if p.get("engagement") is None:
+        return out
+    rows = live_worker_rows(ev)
+    cap = int(p.get("agents") or 0)
+    out.update(engagement=p["engagement"], cap=cap, live=len(rows),
+               free=max(0, cap - len(rows)),
+               dead=[r for r in rows if r["idle_min"] >= IDLE_WORKER_MINUTES])
+    want = out["free"] + len(out["dead"])
+    if want <= 0:
+        return out
+    # `lead_queue.scan()` IS what `cbh leads` prints — one ranking, so a free slot and the
+    # queue cannot disagree about which lane is next (engine/funnel.py's rule, same as
+    # capability.py's one count).
+    try:
+        import lead_queue  # type: ignore
+        eng_dir = lead_queue.resolve_engagement(project) if project else None
+        if eng_dir is None:
+            from pacing import Engagement, find_project_dir  # type: ignore
+            eng_dir = Engagement(find_project_dir(Path(start) if start else None)).project_dir
+        q = lead_queue.scan(eng_dir) if eng_dir else {}
+    except Exception:  # noqa: BLE001
+        q = {}
+    for item in list(q.get("open") or [])[:want]:
+        if isinstance(item, dict):
+            out["lanes"].append({"file": item.get("file"), "score": item.get("score"),
+                                 "register_first": item.get("register_first"),
+                                 "title": str(item.get("title") or "")[:80]})
+    out["needs_account"] = len(q.get("needs_account") or [])
+    return out
 
 
 def live_workers(ev: dict) -> list[str]:

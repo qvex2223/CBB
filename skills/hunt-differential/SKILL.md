@@ -76,6 +76,22 @@ varied — because a plan that exists is not coverage.
 - **"whichever value it used is the one to attack with"** — on
   `param-pollution`. Discover the parser's choice first, then aim.
 
+## The refusal body is an axis
+
+Hold the request still and read what each refusal CONTAINS, not what it returns.
+Two refusals with the same status and different bodies are a working oracle, and in
+HackerOne #3862641 ($15 000) the `422` carried the whole private object because the
+handler serialized the model it had already loaded into the error envelope.
+
+The arms, one request each: the real id vs an invented id; our identity vs none;
+our identity vs a second account. Grade on the body's CONTENT keys, never on the
+status and never on the raw byte count — an echoed parameter or a per-request
+request-id makes every length and hash differ for one answer.
+
+`cbh denial-scan` runs this axis backwards over every refusal already captured,
+for free: it groups them by (engagement, host, status), subtracts the keys the
+family always carries, and ranks what is left.
+
 ## Negative space is a deliverable
 
 `diff_matrix` emits `negative_space`: for every operation, which axes were

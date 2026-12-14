@@ -60,9 +60,26 @@ scope from the program page. Only the safety floor below carries across engageme
   a permission queue: it covers blast radius on people outside the engagement, **not** a write, a
   POST or an approval question on our own account (`cbh autonomy`).
 - **Respect rate limits.** No DoS / MITM / social engineering / physical. No disclosure before fix.
-- Harness or classifier denials are respected, never routed around via another tool or agent.
+- Harness or classifier denials are respected, never routed around via another tool or
+  agent — and never turned into a question either (operator standing order 2026-12-12:
+  the hunt runs unattended). A refusal is recorded with its remedy by
+  `engine/permission_gaps.py` (`cbh gaps`, rendered to
+  `hunt-memory/permission-gaps.md`), the lane closes `--as stalled` or moves to its next
+  arm, and the operator reads the ledger when they come back. Our OWN gates (agent-gate,
+  crew-gate, skill-gate, control-guard, scope) are answered the way their text says and
+  are never cleared by widening a config.
 - **Every request aimed at a target goes through `CBH_PROJECT=<name> bbcurl …`** (scope + pacing +
   mandatory headers + audit). Bare `curl` is a gate bypass and cannot back a report.
+- **The programme page is never fetched during a hunt** (operator standing order 2026-12-12). Scope,
+  rules, reward bands and the not-accepted list are read from the engagement's own
+  `Targets/<name>/program.md`, `scope.md` and `CLAUDE.md` — LOCAL FILES ONLY. No `bbcurl`, `curl`,
+  `WebFetch`, `web-fetch` agent, `WebSearch`, browser lane or MCP call at the platform's programme URL
+  (`bugbounty.standoff365.com`, `app.intigriti.com`, `hackerone.com`, `bugcrowd.com`,
+  `bugbounty.bi.zone`, `tmr.example`, the platform host of any engagement), and no verification round trip
+  "just to check the rules are current". The operator refreshes those files by pasting the text; a
+  lane that thinks the local rules are stale says so in its hand-back and keeps hunting the record it
+  has. Platform hosts are also listed under `## Out of scope` in each engagement's `scope.md`, so the
+  scope gate refuses them in code.
 
 ---
 
@@ -250,6 +267,32 @@ client enforces: it refuses a subagent's `Write` of one, so the worker puts the 
 hand-back (one fenced block, headed with its path) and the orchestrator writes the file — a worker
 re-sending the refused write through Bash is routing around a denial. When a write-up mixes executed and predicted steps,
 confirm with the operator which is which before logging anything as fact.
+
+**One finding, one self-contained folder — in this order** (operator directive 2026-12-12). Validate
+the claim FIRST: fire the PoC, fire the refutation controls, run `cbh evidence` and `cbh triage`, and
+only once the gate says PASS does the submission package get built. Then everything the report cites
+lives inside that finding's own folder, beside the platform text at
+`findings/<slug>/report/<YYYY-MM-DD>-<short-name>.platform-form.ru.md`, so the folder can be handed
+over whole and nothing it cites sits in `evidence/`, `accounts/<name>/<lane>/` or a lane's scratch
+dir. `report/attachments/` holds only the THREE OR FOUR files a triager actually opens (operator,
+2026-12-12: 25 attachments is too many) — typically the screenshot of the impact, the control
+screenshot, the precondition screenshot and ONE wire file concatenating the labelled
+request/response pairs with their statuses and sizes; the rest of the record goes to
+`findings/<slug>/artifacts/`, which the platform text does not cite. What belongs in that record: the screenshots, the raw `.hdr`/`.body` request/response pairs, the PoC spec, its
+`.result.json`, the refutation record, and an `attachments/INDEX.md` that names each file, the URL and
+UTC time it was taken at, and what it proves. Copies are redacted on the way in (JWTs truncated, UUIDs
+and account identifiers replaced) — and where a redacted value WAS the proof, the index carries the
+`sha256[:12]` of the original instead, so equality and inequality stay checkable without publishing the
+identifier. The platform text cites `attachments/…` paths relative to `report/`, never a lane path, and
+follows the shape of the accepted report
+`Targets/standoff365/acmeshop/findings/www-android-deeplink-callback-javascript-scheme-xss/report/2026-11-03-www-android-callback-xss.platform-form.ru.md`:
+an HTML comment carrying the title with its character count, severity, CWE, scope and CVE, then exactly
+five sections — `## Где обнаружено`, `## Описание уязвимости`, `## Шаги воспроизведения`,
+`## Влияние на безопасность`, `## Дополнительные ссылки`. Controls sit inside the repro steps
+(expected vs actual, payload arm vs control arm), the honest limits and the CVSS sit at the end of the
+impact section, and there is no separate remediation or triage-notes section. It is written to the
+vendor in the second person and in the program's language. Check a redaction regex against
+the file after it runs: a `"code"` field holding an error string like `ACCESS_DENIED` is not a token.
 
 ## Chat style
 

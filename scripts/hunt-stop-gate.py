@@ -23,6 +23,7 @@ session that wants to end.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -43,6 +44,49 @@ def crew_state(ev: dict, project: Path) -> tuple[int, int]:
         return live, cap
     except Exception:  # noqa: BLE001
         return 0, 0
+
+
+def log_permission_gaps(ev: dict) -> None:
+    """Write every refusal this session collected into the gap ledger.
+
+    The auto mode classifier refuses with a tool RESULT, which raises no hook, so the
+    transcript is the only record of it (86 such denials in the 2026-12-12 census, 59 of
+    them `Agent` spawns that never started). Reading it at Stop keeps the hunt from
+    turning a config refusal into a question to the operator: the row carries the remedy
+    and `cbh gaps` prints the worklist.
+    """
+    try:
+        import permission_gaps  # type: ignore
+        if permission_gaps.scan_session(ev):
+            permission_gaps.write_render()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def refill_lines(ev: dict, project: Path) -> str:
+    """The next lanes for the slots that are free, named, plus any slot held by a dead lane.
+
+    The push used to say "fill them now" and leave the choosing to the next turn, which is
+    where a free slot was sat on. `crew.refill_plan` reads the cap and the SAME queue
+    `cbh leads` prints, so the slot arrives with its lane already chosen.
+    """
+    try:
+        import crew  # type: ignore
+        r = crew.refill_plan(ev, start=str(project))
+    except Exception:  # noqa: BLE001
+        return ""
+    out = []
+    if r.get("dead"):
+        for d in r["dead"]:
+            out.append(f"  DEAD LANE (quiet {d['idle_min']:.0f} min): {d['desc']} — kill it "
+                       "once with TaskStop; that slot is yours.")
+    for lane in r.get("lanes") or []:
+        reg = (f"  [REGISTER FIRST: {lane['register_first']}]" if lane.get("register_first")
+               else "")
+        out.append(f"  NEXT: {lane['file']}  (score {lane.get('score')}){reg}")
+    if not out:
+        return ""
+    return "\n".join(out)
 
 
 def crew_is_full(ev: dict, project: Path) -> bool:
@@ -165,6 +209,14 @@ def main() -> int:
 
     session_id = ev.get("session_id", "") or ""
 
+    # A headless worker (`claude -p` started by engine/agent.py or freeroam) is not the
+    # orchestrator: continuous mode is the CREW's obligation, and holding a worker's Stop only
+    # makes it re-plan the hunt it was never given. Seen 2026-12-08: a deep-hunter run under
+    # CBH_HUNT_MODE=on took 8 model calls / 524k tokens to answer a 3-line question, ending
+    # "no workers spawned". Subagents never reach this hook (they fire SubagentStop).
+    if (os.environ.get("CBH_AGENT_ROLE") or "").strip().lower() == "worker":
+        return _allow()
+
     try:
         from hunt_mode import armed, armed_since  # type: ignore
         if not armed(session_id, ev.get("transcript_path", "")):
@@ -183,6 +235,7 @@ def main() -> int:
     # let the gate wave a hunt through whenever a `cd` had left the main thread at the
     # repo root (2026-11-20: three empty slots, four questions to the operator).
     project = engagement_dir(session_id, str(ev.get("cwd") or ""))
+    log_permission_gaps(ev)
 
     # A FULL crew: the orchestrator has nothing to dispatch until a worker hands back,
     # and the hand-back wakes the session by itself. Blocking here only buys a turn
@@ -260,6 +313,9 @@ def main() -> int:
                  "question to the operator is one parked item, asked once, and the rest of the "
                  "queue keeps moving."
                  if cap else "")
+    lanes = refill_lines(ev, project) if (project is not None and cap) else ""
+    if lanes:
+        crew_line = (crew_line + "\n" + lanes) if crew_line else lanes
     try:
         import cleanup  # type: ignore
         cl = cleanup.summary_line(project)

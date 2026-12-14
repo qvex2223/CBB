@@ -70,6 +70,11 @@ AUTH_HEADERS = {"cookie", "authorization", "x-api-key", "x-auth-token", "x-sessi
 # Step names that are setup or read-back rather than the attack itself.
 SETUP_NAMES = ("login", "auth", "signin", "sign-in", "session", "setup", "own", "control")
 VERIFY_NAMES = ("verify", "readback", "read-back", "confirm", "check")
+# A step that PUTS THE TARGET BACK is never the attack. Measured 2026-12-12 on
+# standoff365/social_sn `mvk-site-fragment-loader-ato`: the spec's last non-setup,
+# non-verify step was `teardown-disarm`, so `exploit-removed` deleted the DISARM instead of
+# the mint — a vacuous KILLED that would also have left the test community armed.
+TEARDOWN_NAMES = ("teardown", "disarm", "unarm", "cleanup", "restore", "revert")
 
 
 def _names_step(name: str, hints: Tuple[str, ...]) -> bool:
@@ -172,7 +177,8 @@ def _exploit_step_indices(steps: List[Dict], attack: str = "") -> List[int]:
     candidates = []
     for i, st in enumerate(steps):
         name = str(st.get("name", "")).lower()
-        if _names_step(name, SETUP_NAMES) or _names_step(name, VERIFY_NAMES):
+        if (_names_step(name, SETUP_NAMES) or _names_step(name, VERIFY_NAMES)
+                or _names_step(name, TEARDOWN_NAMES)):
             continue
         candidates.append(i)
     if not candidates:
@@ -180,7 +186,10 @@ def _exploit_step_indices(steps: List[Dict], attack: str = "") -> List[int]:
     if attack:
         carrying = [i for i in candidates
                     if attack in json.dumps(steps[i], ensure_ascii=False)]
-        if len(carrying) > 1:
+        # One carrier is the attack just as plainly as several are. Before 2026-12-12 a single
+        # carrier fell through to `candidates[-1]`, which on a spec ending in a restore step was
+        # the restore, not the attack.
+        if carrying:
             return carrying
     return [candidates[-1]]
 
@@ -317,8 +326,20 @@ def answer_never_moved(spec: Dict, project: Optional[Path]) -> Optional[Dict]:
         import responses  # type: ignore
     except Exception:  # noqa: BLE001
         return None
-    url = spec.get("url") or next((st.get("url") for st in (spec.get("steps") or [])
-                                   if st.get("url")), "")
+    steps = spec.get("steps") or []
+    url = spec.get("url") or ""
+    if not url and steps:
+        # Ask the corpus about the EXPLOIT step, never the first one. A multi-step spec opens
+        # with setup (a login, a mint, a token refresh), and a setup response's fields are
+        # constant by design -- `is_banned` and `logout_hash` on `login.social.example/?act=web_token`
+        # do not move, whatever the exploit does. Measured 2026-12-12 on
+        # standoff365/social_sn: TWO independent refuter lanes
+        # (`silent-token-cross-session-redeem`, `login-vk-ru-web-token-cors-origin-map`) printed
+        # KILLED off that mint step while every control that bears on the claim FAILED, i.e. the
+        # claim held. The oracle lives in the step that carries the attack.
+        exploit = _exploit_step_indices(steps)
+        order = exploit + [i for i in range(len(steps)) if i not in set(exploit)]
+        url = next((steps[i].get("url") for i in order if steps[i].get("url")), "")
     if not url:
         return None
     # Match on HOST + path, never the bare path. `responses.rows()` filters by

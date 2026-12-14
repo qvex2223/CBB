@@ -145,7 +145,8 @@ def _scrub_doc(obj):
         return {k: _scrub_doc(v) for k, v in obj.items()}
     return obj
 
-def _audit(spec: dict, url: str, runs: list, verdict: str, evidence_path: str) -> None:
+def _audit(spec: dict, url: str, runs: list, verdict: str, evidence_path: str,
+           urls: list | None = None) -> None:
     """Append this fire to hunt-memory/audit.jsonl. Best-effort — never fails the run.
 
     /autopilot documents "every request is logged to hunt-memory/audit.jsonl"; this is
@@ -161,7 +162,12 @@ def _audit(spec: dict, url: str, runs: list, verdict: str, evidence_path: str) -
             # bbcurl writes a list under "urls"; emit both so a query on
             # either key sees poc_runtime rows too (schema divergence found
             # 2026-10-19: 11 593 of 11 619 rows were bbcurl-shaped).
-            "urls": [_scrub(url)],
+            # EVERY step's URL goes in the list, not just step 1's. Until
+            # 2026-12-12 a chain wrote one row keyed on step 1, so a refute
+            # arm whose step 2 hit a DIFFERENT host left that host with no
+            # audit row at all and `cbh audit '://that-host/'` answered
+            # 0 row(s) for requests that had been sent.
+            "urls": [_scrub(u) for u in (urls or [url]) if u],
             "note": spec.get("note"),
             "runs": len(runs),
             "statuses": [r["result"].get("status") for r in runs],
@@ -1074,7 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
         "gate_hint": gate_hint(final_verdict),
     }), indent=2)), encoding="utf-8")
 
-    _audit(spec, url, runs, final_verdict, str(out_path))
+    _audit(spec, url, runs, final_verdict, str(out_path), urls=urls)
     _journal(spec, url, final_verdict, str(out_path))
 
     print()

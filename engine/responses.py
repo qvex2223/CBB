@@ -463,12 +463,27 @@ HEADER_START_RE = re.compile(r"^HTTP/\d")
 
 
 def body_of(stored: str) -> str:
-    """Strip the stored header block, if the capture has one."""
+    """Strip the stored header block, if the capture has one.
+
+    A capture whose PII was masked carries a banner line before the status line
+    ("[bbcurl: identity fields masked ...]"), and until 2026-12-12 that banner made
+    `HEADER_START_RE` miss, so this returned the banner AND the whole header block as
+    if they were the body. Every consumer then read response headers as body text.
+    """
     if not stored:
         return ""
-    if HEADER_START_RE.match(stored):
+    if stored.startswith("[bbcurl:"):
         parts = re.split(r"\r?\n\r?\n", stored, maxsplit=1)
-        return parts[1] if len(parts) > 1 else ""
+        stored = parts[1] if len(parts) > 1 else ""
+    # EVERY leading header block, not the first: `curl -D` writes one per hop, so a
+    # followed redirect stored two (or five) of them and a single strip returned
+    # "HTTP/1.1 404 Not Found\nServer: Angie..." AS THE BODY. Measured 2026-12-12 on
+    # a acmeshop capture whose "body" began with the second status line.
+    for _ in range(12):
+        if not HEADER_START_RE.match(stored):
+            break
+        parts = re.split(r"\r?\n\r?\n", stored, maxsplit=1)
+        stored = parts[1] if len(parts) > 1 else ""
     return stored
 
 
@@ -685,6 +700,121 @@ _DENIAL_DATA_KEYS = {
     "reset_token", "otp", "ssn", "iin", "passport", "card_number", "pan",
 }
 _PRIVATE_KEY_RE = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")
+# The keys above are the credential/PII set: ONE of them inside a refusal is already the
+# signal. This second set is object CONTENT — none of these alone says anything, because
+# every error envelope on earth carries a couple of them. H1 #3862641 ($15k, disclosed
+# 2026-12-04) is the shape they are for: the request was refused with `422 You do not have
+# the appropriate access` and the private report was serialized into the SAME body. The
+# envelope words (`error`, `code`, `message`, `status`, `detail`, `errors`, `success`) are
+# deliberately ABSENT — they are what a plain refusal is made of.
+_DENIAL_OBJECT_KEYS = {
+    "title", "subject", "name", "full_name", "first_name", "last_name", "login",
+    "username", "nickname", "description", "body", "content", "text", "comment",
+    "owner", "owner_id", "user_id", "author", "author_id", "reporter", "assignee",
+    "created_at", "updated_at", "created", "modified", "amount", "balance", "currency",
+    "price", "total", "address", "city", "country", "url", "filename", "file_name",
+    "path", "mime_type", "size", "items", "results", "records", "rows", "entries",
+    "attachments", "members", "participants", "roles", "permissions", "scopes",
+    "report", "order", "invoice", "account", "profile", "organization", "team",
+}
+_DENIAL_OBJECT_MIN = 3           # one or two of them is an error envelope, not an object
+_DENIAL_LIST_MIN = 2             # a refusal carrying a LIST of objects needs no key list
+
+
+def _loads_tolerant(text: str):
+    """JSON out of a body that is not ONLY json. Returns None when there is none.
+
+    `json.loads` on the whole body is how `data-in-denial` missed every refusal that
+    wrapped its JSON: a JSONP callback, a `while(1);` guard, an XSSI prefix, a Java
+    stack trace printed after the envelope, or a 256 KB cut landing mid-document. The
+    first `{`/`[` plus `raw_decode` reads the document and ignores the tail.
+    """
+    text = text.lstrip("\ufeff \t\r\n")
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except Exception:  # noqa: BLE001
+        pass
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(text[:4096]):
+        if ch in "{[":
+            try:
+                return dec.raw_decode(text, i)[0]
+            except Exception:  # noqa: BLE001
+                continue
+    return None
+
+
+# A list under one of these keys is the refusal ITSELF, however long it is: a GraphQL
+# `errors` array, a bean-validation `violations` list, a field-error map. Measured
+# 2026-12-12 on our own corpus: 68 of the webmail1 calendar 422s and 588 passwork 400s
+# were flagged as "object in denial" because a GraphQL validation error repeated 18
+# times counts as 18 dicts with >=2 populated keys.
+_ERROR_LIST_KEYS = {"errors", "error", "violations", "fielderrors", "field_errors",
+                    "details", "detail", "messages", "warnings", "invalid", "invalidparams",
+                    "invalid_params", "constraintviolations", "problems", "issues"}
+# ... and a dict is an error record, not an object, when this is what it is made of.
+_ERROR_RECORD_KEYS = {"message", "msg", "locations", "extensions", "code", "field",
+                      "path", "reason", "rule", "keyword", "property", "param",
+                      "line", "column", "severity", "type", "title", "status"}
+
+
+def _is_error_record(d: dict) -> bool:
+    keys = {str(k).lower() for k in d}
+    return bool(keys) and keys <= _ERROR_RECORD_KEYS
+
+
+def _json_object_rows(obj, depth: int = 0) -> int:
+    """How many dicts carrying >=2 populated keys sit in a list inside this document?
+
+    An ownership boundary that refuses the request and still serializes a COLLECTION
+    is the same finding whatever its keys are called, so this counts instead of naming.
+    Error lists and error records do not count — see _ERROR_LIST_KEYS.
+    """
+    n = 0
+    if depth > 8:
+        return 0
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k).lower().replace("-", "") in _ERROR_LIST_KEYS:
+                continue
+            n += _json_object_rows(v, depth + 1)
+    elif isinstance(obj, list):
+        rows_ = [v for v in obj[:50] if isinstance(v, dict) and not _is_error_record(v)
+                 and sum(1 for x in v.values() if x not in (None, "", False, [], {})) >= 2]
+        n += len(rows_)
+        for v in obj[:50]:
+            if not isinstance(v, dict):
+                n += _json_object_rows(v, depth + 1)
+    return n
+
+
+def _json_content_keys(obj, depth: int = 0, out: Optional[set] = None) -> set:
+    """Populated key names, error lists and error records skipped.
+
+    `_json_keys_with_values` deliberately walks everything, because a token inside
+    `errors[0].message` is still a leaked token. The weaker object-content signal
+    needs the opposite: `path`, `title` and `type` inside a GraphQL error record are
+    the error, not an object.
+    """
+    out = set() if out is None else out
+    if depth > 8:
+        return out
+    if isinstance(obj, dict):
+        if _is_error_record(obj):
+            return out
+        for k, v in obj.items():
+            if str(k).lower().replace("-", "") in _ERROR_LIST_KEYS:
+                continue
+            if isinstance(v, (dict, list)):
+                _json_content_keys(v, depth + 1, out)
+            elif v not in (None, "", False, 0):
+                out.add(str(k).lower())
+    elif isinstance(obj, list):
+        for v in obj[:50]:
+            _json_content_keys(v, depth + 1, out)
+    return out
 
 
 def _json_keys_with_values(obj, depth: int = 0, out: Optional[set] = None) -> set:
@@ -697,6 +827,9 @@ def _json_keys_with_values(obj, depth: int = 0, out: Optional[set] = None) -> se
                 _json_keys_with_values(v, depth + 1, out)
             elif v not in (None, "", False, 0):
                 out.add(str(k).lower())
+        # NOTE: the credential/PII set is checked against this whole walk on purpose —
+        # a token inside `errors[0].message` is still a leaked token. The error-list
+        # exclusion lives in _json_object_rows, which decides the weaker signal.
     elif isinstance(obj, list):
         for v in obj[:50]:
             _json_keys_with_values(v, depth + 1, out)
@@ -729,10 +862,12 @@ def wire_signals(stats: Dict, raw: bytes, size: Optional[int] = None) -> List[Di
                         "Compare with the same route's unauthenticated baseline; a protected page "
                         "or data inside a 3xx is the finding (hunt-auth-bypass)."})
         if 400 <= code < 500 and size:
+            doc = None
             try:
-                keys = _json_keys_with_values(json.loads(raw[:MAX_STORE].decode("utf-8", "replace")))
+                doc = _loads_tolerant(raw[:MAX_STORE].decode("utf-8", "replace"))
             except Exception:  # noqa: BLE001 - not JSON, nothing to say
-                keys = set()
+                doc = None
+            keys = _json_keys_with_values(doc) if doc is not None else set()
             hit = sorted(keys & _DENIAL_DATA_KEYS)
             if hit:
                 out.append({
@@ -740,6 +875,19 @@ def wire_signals(stats: Dict, raw: bytes, size: Optional[int] = None) -> List[Di
                     "next": "the refusal still carries data fields — read the denial body like a "
                             "success body: whose object is serialized here? Re-fire with another "
                             "identity's id and diff (hunt-idor / hunt-api-misconfig)."})
+            else:
+                obj_hit = sorted((_json_content_keys(doc) if doc is not None else set())
+                                 & _DENIAL_OBJECT_KEYS)
+                listed = _json_object_rows(doc) if doc is not None else 0
+                if len(obj_hit) >= _DENIAL_OBJECT_MIN or listed >= _DENIAL_LIST_MIN:
+                    out.append({
+                        "signal": "object-in-denial", "status": code,
+                        "keys": obj_hit[:6], "rows": listed, "bytes": size,
+                        "next": "the refusal serialized an OBJECT, not an error: a 4xx is not an "
+                                "empty response. Read it like a success body, then fire the same "
+                                "request as a second identity and as an invented id — if the "
+                                "content follows the id, the denial IS the read (hunt-idor; H1 "
+                                "#3862641 paid $15k for exactly this on a 422)."})
         head = raw[:MAX_STORE]
         text = head.decode("utf-8", "replace")
         m = _SECRET_TOKEN_RE.search(text)
