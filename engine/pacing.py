@@ -88,6 +88,17 @@ THROTTLE_STRIKE_RESET = 600.0
 # the host and the time is something the lane can act on by moving elsewhere.
 THROTTLE_MAX_SLEEP = 120.0
 
+# Priority admission (wait_turn). When several lanes wait on one engagement's budget, the
+# request whose lead is worth most leaves first, instead of whoever reached the flock
+# first. The score is the lead's `cbh leads` score, handed to the lane in its brief as
+# CBH_LANE_SCORE. A waiter older than PRIORITY_STARVE_INTERVALS intervals (and at least
+# PRIORITY_STARVE_MIN seconds) is served before any score, so a cheap lane is slowed,
+# never starved. Nothing about the budget itself changes: the same interval, the same
+# total number of requests; only the order of who waits.
+PRIORITY_STARVE_INTERVALS = 6
+PRIORITY_STARVE_MIN = 30.0
+PRIORITY_POLL_MAX = 0.25
+
 
 def _memory_dir() -> Path:
     """Where pacing state lives. Shares hunt-memory's resolution so a workspace
@@ -339,7 +350,83 @@ class Engagement:
     def _state_path(self) -> Path:
         return self.state_dir / f"{self.name}.json"
 
-    def wait_turn(self, now=None, requests: int = 1, hosts=()) -> float:
+    def _waiters_path(self) -> Path:
+        return self.state_dir / f"{self.name}.waiters.json"
+
+    def _waiters(self, update) -> dict:
+        """Read-modify-write the waiters table under its own short flock."""
+        path = self._waiters_path()
+        with open(path, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                try:
+                    data = json.loads(fh.read().strip() or "{}")
+                except (json.JSONDecodeError, ValueError):
+                    data = {}
+                for key in list(data):
+                    try:
+                        os.kill(int(key.split(":", 1)[0]), 0)
+                    except (ProcessLookupError, ValueError):
+                        data.pop(key, None)      # a dead lane cannot hold the queue
+                    except PermissionError:
+                        pass
+                update(data)
+                fh.seek(0)
+                fh.truncate()
+                json.dump(data, fh)
+                fh.flush()
+                return data
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    def _slot_due_in(self, interval: float, now: float) -> float:
+        """Seconds until the budget allows the next request (best-effort, lock-free read)."""
+        try:
+            last = float(json.loads(self._state_path().read_text(encoding="utf-8") or "{}")
+                         .get("last_fire", 0.0))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0.0
+        return max(0.0, last + interval - now)
+
+    @staticmethod
+    def lane_score(score=None) -> float:
+        if score is not None:
+            return float(score)
+        try:
+            return float(os.environ.get("CBH_LANE_SCORE") or 0)
+        except ValueError:
+            return 0.0
+
+    def _priority_admit(self, me: str, score: float, interval: float) -> float:
+        """Block until `me` is the most valuable live waiter. Returns seconds waited."""
+        starve = max(PRIORITY_STARVE_INTERVALS * interval, PRIORITY_STARVE_MIN)
+        poll = min(PRIORITY_POLL_MAX, interval / 4)
+        t0 = time.time()
+        slept = 0.0
+        self._waiters(lambda d: d.__setitem__(me, {"score": score, "since": t0}))
+        while True:
+            now = time.time()
+            data = self._waiters(lambda d: None)
+
+            def rank(item):
+                key, w = item
+                starved = now - float(w.get("since", now)) >= starve
+                # Among starved waiters the score no longer counts: oldest first.
+                return (1 if starved else 0, 0.0 if starved else float(w.get("score", 0)),
+                        -float(w.get("since", now)))
+            top = max(data.items(), key=rank)[0] if data else me
+            # The order is decided when the slot comes due, not on arrival: a waiter
+            # admitted early would sleep out the interval holding the slot, and a more
+            # valuable lane arriving meanwhile would queue behind it anyway.
+            due = self._slot_due_in(interval, now)
+            if (top == me or me not in data) and due <= poll:
+                return slept
+            nap = poll if top != me else max(poll, min(due - poll, 1.0))
+            time.sleep(nap)
+            slept += nap
+
+    def wait_turn(self, now=None, requests: int = 1, hosts=(), score=None) -> float:
         """Block until this engagement's budget allows another request.
 
         Returns the number of seconds actually slept. The lock is held across
@@ -369,6 +456,18 @@ class Engagement:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         path = self._state_path()
         clock = now or time.time
+        me = f"{os.getpid()}:{time.monotonic_ns()}"
+        try:
+            penalty_waited += self._priority_admit(me, self.lane_score(score), interval)
+            return self._take_slot(path, clock, interval, requests, penalty_waited)
+        finally:
+            try:
+                self._waiters(lambda d: d.pop(me, None))
+            except OSError:
+                pass
+
+    def _take_slot(self, path: Path, clock, interval: float, requests: int,
+                   penalty_waited: float) -> float:
         with open(path, "a+", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:

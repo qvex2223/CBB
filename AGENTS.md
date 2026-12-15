@@ -221,9 +221,19 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
   browser/proxy artifact (screenshot, console record, Caido export), SQLi a delta between two arms of
   one PoC (>= 2000 ms and >= 3x) or the driver's own error, SSRF/XXE an OOB hit log, RCE command
   output or an OOB hit, LFI the file's bytes, IDOR two identities in one spec, CSRF an `.html` PoC,
-  open-redirect a hop whose host is not the host we asked. Classes with no rule are reported as
-  `not checked` — never silently passed. Declare the class (`**Class:** idor`) so the gate grades the
-  right question instead of guessing from the title.
+  open-redirect a hop whose host is not the host we asked, cache-poisoning a victim leg answered by a
+  cache on a busted key, request-smuggling the smuggled path in a LATER step, subdomain-takeover our
+  marker commented into a hidden path of the claimed host, CORS a page that performs the credentialed
+  read, race two or more of the SAME write with the invariant read back broken. Classes with no rule
+  are reported as `not checked` — never silently passed. Declare the class (`**Class:** idor`) so the
+  gate grades the right question instead of guessing from the title. Five classes need one more
+  declaration each, because no artifact in this toolkit records what they turn on:
+  `**Claimed-Host:** <host>` (takeover — which host we claim, as against the provider URL that served
+  us), `**Connection:** <how the follow-up was sent>` (smuggling — an answer on the ATTACKING
+  connection is a connection-locked quirk, a primitive), `**Concurrency:** <sender and window>` plus a
+  capture beside the finding (race — `poc_runtime` fires steps sequentially, so the spec alone cannot
+  show a burst), `**Invariant:** <what cannot happen>` (race), `**Handle:** <marker>` (takeover). The
+  matching `hunt-*` skill carries the full rule.
 - **An item is what `engine/funnel.py` says it is.** A tier holds flat `<slug>.md` and folder-per-item
   write-ups side by side; the one rule is flat file, then `<slug>/README.md`, then `<slug>/<folder
   name>.md`, then the single `.md` in the folder. A tier's own `README.md` is its instructions and is

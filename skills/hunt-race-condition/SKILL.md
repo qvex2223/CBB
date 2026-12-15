@@ -238,6 +238,27 @@ Before writing the report, confirm all three:
 
 ---
 
+## What `cbh triage` needs for this class (`engine/class_proof.py`)
+
+Declare all three:
+
+```
+**Class:** race
+**Invariant:** <what cannot happen>                 e.g. a coupon applies once
+**Concurrency:** <sender and window>                e.g. caido_race_window_send, single-packet, 20 requests
+```
+
+`poc_runtime` fires a spec's steps one after another, so the spec itself can never show
+concurrency — a sequential double-submit of a write the app is SUPPOSED to allow twice used
+to read as proven. The declaration names the sender, and a capture must sit beside the
+finding: a file whose name matches `race|concurren|single.?packet|burst|parallel`, or a
+`.caido` / `.har` export. `mcp__caido__caido_race_window_send` is the sender in this
+workspace.
+
+The burst must be two or more of the SAME write — same method AND same URL — followed by a
+PASSing read that shows the invariant broken. A `DELETE` then a `POST` is a sequence, not a
+race; a passing status on the read is not the invariant.
+
 ## Real Impact Examples
 
 ### Scenario 1: Social Platform Vote Manipulation

@@ -70,6 +70,27 @@ Tools that send HTTP/2 raw frames (Burp Pro's HTTP Request Smuggler extension, `
 
 ---
 
+## What `cbh triage` needs for this class (`engine/class_proof.py`)
+
+Declare both:
+
+```
+**Class:** request-smuggling
+**Connection:** <how the follow-up was sent>      e.g. Caido replay, follow-up on a fresh socket
+```
+
+`**Connection:**` is the line the gate cannot infer. Nothing in this toolkit records which
+socket a step went out on, so without it an answer on the ATTACKING connection — a
+connection-locked quirk, which is a primitive and parked as one — is indistinguishable from
+a real desync, and the gate returns `CLASS-UNPROVEN`.
+
+The entry request is graded on its own headers: `Transfer-Encoding`, or `Content-Length`
+alone for CL.0 and H2.TE. The smuggled path must come back in a LATER step's response, and
+it must NOT appear in that step's own URL, body or request headers — a marker echoed out of
+our own `Referer` is our traffic, not a desync. The effect must land on a request issued by
+a different client or a fresh connection, which is the same rule `triage-validation` states
+below.
+
 ## Related Skills & Chains
 
 - **`hunt-cache-poison`** — Smuggling + cache is the canonical critical chain; one smuggled request becomes the cached response for every subsequent victim. Chain primitive: CL.TE smuggle a request whose response body contains attacker HTML/JS → front-end cache stores it under a popular URL (`/`, `/login`) → de-sync poisoning where the smuggled request becomes the cached response for the next N victims, persisting for the cache TTL.

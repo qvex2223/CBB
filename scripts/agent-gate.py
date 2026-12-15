@@ -270,6 +270,111 @@ def _batch_size(ev: dict) -> int:
     return 1
 
 
+HUNTER_REFUTER_RATIO = 6
+
+
+def _spawn_counts(tp: str) -> dict:
+    """{subagent_type: n} over every `Agent`/`Task` call this session's transcript holds.
+
+    The current message is included: its calls are already in the transcript when the
+    hook runs (see `_batch_size`), so the spawn being judged is counted once, here.
+    """
+    counts: dict = {}
+    seen: set = set()          # tool_use ids already counted
+    if not tp:
+        return counts
+    try:
+        lines = Path(tp).read_text(errors="replace").splitlines()
+    except OSError:
+        return counts
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except Exception:  # noqa: BLE001
+            continue
+        if row.get("type") != "assistant":
+            continue
+        for b in (row.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "tool_use" \
+                    and b.get("name") in ("Agent", "Task"):
+                # A retried call and a resumed/replayed transcript write the same
+                # tool_use id in more than one assistant row: 6 real lanes read as 7,
+                # and the ratio denied a lane that was inside it.
+                key = b.get("id")
+                if key:
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                t = str((b.get("input") or {}).get("subagent_type") or "").strip().lower()
+                counts[t] = counts.get(t, 0) + 1
+    return counts
+
+
+def _ratio_limit() -> int:
+    raw = os.environ.get("CBH_HUNTER_REFUTER_RATIO", "").strip().lower()
+    if raw in ("off", "false", "no"):
+        return 0
+    if not raw:
+        return HUNTER_REFUTER_RATIO
+    try:
+        # `0` is off, and so is a negative: `max(1, int(raw))` turned -3 into the
+        # STRICTEST setting there is, which is the opposite of what anyone types it for.
+        return max(0, int(raw))
+    except ValueError:
+        return HUNTER_REFUTER_RATIO
+
+
+def hunter_refuter_gap(ev: dict, eng_dir, cap: int = 0) -> str:
+    """Deny text when a new deep-hunter would push hunters past RATIO per refuter while
+    claims on disk wait for a kill attempt; "" otherwise.
+
+    One session ran 125 hunters for 1 refuter. The wave builder already reserves a refuter
+    share, but a hand-written spawn never passes through the wave builder, so the share
+    lived in a function nobody had to call. Nothing to refute means nothing to deny.
+    """
+    ti = ev.get("tool_input") or {}
+    if str(ti.get("subagent_type") or "").strip().lower() != "deep-hunter":
+        return ""
+    ratio = _ratio_limit()
+    if not ratio or eng_dir is None:
+        return ""
+    counts = _spawn_counts(str(ev.get("transcript_path") or ""))
+    hunters = counts.get("deep-hunter", 0)
+    refuters = counts.get("refuter", 0)
+    if hunters <= ratio * (refuters + 1):
+        return ""
+    try:
+        import stop_gate  # type: ignore
+        waiting = stop_gate.unrefuted(Path(eng_dir), limit=3)
+    except Exception:  # noqa: BLE001
+        return ""
+    if not waiting:
+        return ""
+    # Naming a remedy the crew cap refuses is a deadlock on paper: with the crew full the
+    # refuter this text asks for is denied by the cap, and only a TaskStop frees a slot.
+    try:
+        live_lanes = len(_live_workers(ev))
+    except Exception:  # noqa: BLE001
+        live_lanes = 0
+    live_cap = int(cap or 0)
+    rows = "\n".join(f"    {Path(w['file']).relative_to(eng_dir) if str(w['file']).startswith(str(eng_dir)) else w['file']}"
+                      f"  —  {w.get('why') or 'no kill attempt'}" for w in waiting)
+    return (
+        f"AGENT GATE: this session has spawned {hunters} deep-hunter lane(s) for {refuters} "
+        f"refuter(s), past {ratio} per refuter, and these claims wait for a kill attempt:\n"
+        + rows + "\n"
+        + (f"The crew is full ({live_lanes} of {live_cap} lanes), so a refuter cannot start "
+           "either: stop one hunter lane (TaskStop) and give that slot to the refuter.\n"
+           if live_lanes and live_cap and live_lanes >= live_cap else "")
+        + "Spawn a refuter on the first one before the next hunter:\n"
+        "    Agent(subagent_type=\"refuter\", description=\"refuter: <claim>\", "
+        "prompt=\"Engagement <name>. Try to kill <file>: `cbh refute <file>`, then report "
+        "KILLED / MIS-FRAMED / SURVIVED.\")\n"
+        "Ratio: CBH_HUNTER_REFUTER_RATIO (default 6, `off` to disable). "
+        "Override (audited): put `agent-gate: override <reason>` in the prompt."
+    )
+
+
 ORCH_DOCTRINE = "docs/orchestrator.md"
 
 
@@ -468,6 +573,11 @@ def gate_agent(ev: dict) -> int:
                 "held back for the operator on purpose.\n"
                 "Override (audited): put `agent-gate: override <reason>` in the prompt."
             )
+
+    gap = hunter_refuter_gap(ev, eng_dir, cap)
+    if gap:
+        _audit("deny-agent-refuter-share", ev)
+        return _deny(gap)
 
     if eng_dir is not None and prompt:
         wrong = _wrong_paths(prompt, eng_dir)

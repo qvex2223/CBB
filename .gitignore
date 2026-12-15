@@ -109,3 +109,7 @@ Targets/*/*/.secrets/
 
 # Engagement-specific replay baselines and plans (lead/primitive titles of private programmes). Never publish.
 docs/plans/
+
+# Local-only publishing crosswalk: maps the public repo placeholders back to the real
+# programmes. Never commit it.
+scripts/sanitize-publish.py

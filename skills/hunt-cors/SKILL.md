@@ -242,6 +242,22 @@ Every automated hit is a lead, not a finding. Reproduce 5a/5b in a browser.
 
 ---
 
+## What `cbh triage` needs for this class (`engine/class_proof.py`)
+
+Declare `**Class:** cors`. The oracle wants the header pair AND a read:
+
+- `Access-Control-Allow-Origin` echoing our origin — or `null` when the request carried
+  `Origin: null` — together with `Access-Control-Allow-Credentials: true`. A wildcard
+  `*` with credentials is refused by the browser itself and is not this bug.
+- a credentialed response body in the artifact (the data the page would read).
+- a PoC page in the finding folder that PERFORMS the read: `credentials: 'include'` or
+  `withCredentials = true` TOGETHER with a `fetch` / `XMLHttpRequest` / `.open(`. Any other
+  `.html` under the folder — a saved response, a report preview — satisfies nothing. A
+  browser artifact (screenshot, console record, Caido export) stands in for the page.
+
+Phase 5 above is that page; without it the gate returns `CLASS-UNPROVEN` and the finding
+cannot be submitted.
+
 ## Chain Table
 
 | CORS finding | Chain to | Impact |

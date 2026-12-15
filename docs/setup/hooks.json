@@ -69,6 +69,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/qvex/security-research/BugHunter/scripts/lane-budget.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

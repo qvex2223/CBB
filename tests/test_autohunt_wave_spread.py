@@ -257,6 +257,42 @@ class ConfirmBeforeMovingOn(unittest.TestCase):
         self.assertLess(2, room)           # but only 2 exist, so 4 slots go to hunting
 
 
+class RefuterLanesReachPacing(unittest.TestCase):
+    """A refuter lane carried no CBH_LANE_SCORE, so the lane the stop gate DEMANDS queued
+    at the pacing budget behind every hunter it is printed above (`engine/pacing.py` serves
+    the highest waiting score first, and `render()` only emits the env when `score` is
+    truthy)."""
+
+    def test_both_refuter_lane_builders_set_a_score(self):
+        src = (REPO / "engine" / "autohunt.py").read_text()
+        body = src[src.index("refute_room, unattacked_room = refuter_share"):
+                   src.index("accounts = sorted(")]
+        self.assertEqual(body.count('lanes.append(("refuter"'), 2)
+        self.assertEqual(body.count('"score": top_score'), 2)
+
+    def test_every_refuter_lane_outranks_every_hunter_lane_in_the_corpus(self):
+        root = os.environ.get("CBH_TARGETS_ROOT") or str(REPO / "Targets")
+        if not Path(root).is_dir():  # Targets/ is git-ignored
+            self.skipTest("no corpus in this checkout")
+        checked = 0
+        for prof in sorted(Path(root).glob("*/*/profile.json"))[:12]:
+            eng = prof.parent
+            try:
+                w = autohunt.wave(f"{eng.parent.name}/{eng.name}", 6, "")
+            except Exception:  # noqa: BLE001
+                continue
+            refute = [b["score"] for b in w.get("briefs") or [] if b["role"] == "refuter"]
+            hunt = [b["score"] for b in w.get("briefs") or [] if b["role"] == "deep-hunter"]
+            if not refute or not hunt:
+                continue
+            checked += 1
+            with self.subTest(engagement=w["engagement"]):
+                self.assertTrue(all(r > 0 for r in refute), refute)
+                self.assertGreater(min(refute), max(hunt))
+        if not checked:
+            self.skipTest("no engagement in the corpus produced both roles")
+
+
 class ContinuousModeIsTheDefault(unittest.TestCase):
     """A finding must never be a reason to stop. Measured 2026-11-14: the workspace state file
     had continuous mode OFF since 2026-11-12 with an empty note, so a demonstrated Medium+

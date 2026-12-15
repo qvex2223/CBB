@@ -279,6 +279,26 @@ True-Client-IP
 
 ---
 
+## What `cbh triage` needs for this class (`engine/class_proof.py`)
+
+Declare `**Class:** cache-poisoning`. The oracle reads the PoC's own steps and wants all
+three of:
+
+- a **cache buster** in the poisoning URL (`?cb=…`) whose value is NOT the marker. A
+  marker that doubles as the buster proves only that the page echoes its own query — a
+  canonical link, a pagination URL — with no cache involved at all.
+- a **victim leg**: the same URL fetched again WITHOUT the unkeyed header, as a different
+  client (a different jar, incognito, another IP).
+- a **cache indicator on that victim response**: `age`, `x-cache`, `x-cache-status`,
+  `cf-cache-status`, `x-served-by`, `x-proxy-cache` or `x-drupal-cache`. Without one, a
+  server that echoes the header to everyone produces exactly the same two bodies, and the
+  finding cannot tell the two apart.
+
+The marker must be in both bodies. Anything missing → `CLASS-UNPROVEN`, which blocks
+submission; `x-cache-status` present on the host is a module, not a stored entry.
+
+---
+
 ## A cached authorization response is an account, not a page
 
 Added 2026-11-13 from the operator's technique digest (the DEF CON 34 TikTok case). The

@@ -35,9 +35,16 @@ export — not the script that drives it), SQLi a delta between two arms of one 
 (>= 2000 ms and >= 3x) or the driver's own error rather than the app's 500,
 SSRF/XXE an OOB hit log, RCE command output or an OOB hit, LFI the file's bytes,
 IDOR two identities in one spec, CSRF an `.html` PoC, open-redirect a hop to
-another host. Declare the class as `**Class:** idor` so the gate grades the right
+another host, and cache-poisoning, request-smuggling, subdomain-takeover, cors and
+race the proofs in the paragraph below. Declare the class as `**Class:** idor` so the gate grades the right
 question; a class with no rule prints `not checked`, which is not a pass.
 `python3 engine/class_proof.py <finding.md>` answers it on its own.
+
+**Five classes need a declaration no artifact carries** — which host we claimed, which
+connection a step went out on, whether two steps flew together: takeover wants `**Handle:**`
++ `**Claimed-Host:**`, smuggling `**Connection:**`, race `**Invariant:**` + `**Concurrency:**`
+and a capture, cache-poisoning a buster that is not the marker, cors a page performing the
+credentialed read. The matching `hunt-*` skill carries the full rule for its class.
 
 **Wire-level claims (redirect / session / cookie) need wire-level evidence.** A
 one-shot request cannot show a 302 to `/login` or a killed session, so those

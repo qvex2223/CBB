@@ -44,6 +44,7 @@ sys.path.insert(0, str(REPO / "engine"))
 import capability  # the one supply/demand count, shared with chain_graph
 import funnel  # the one definition of a funnel item
 import autonomy  # the closed list of reasons a vector may still be parked
+import lead_precheck  # request-free "is this lead already answered on the record?"
 
 # A status banner is written five ways in this workspace, and only the first of them was ever
 # detected here: `**Status:** X`, `**Status: X**` (colon inside the bold), `**Status** : X`,
@@ -634,6 +635,10 @@ def scan(eng: Path) -> dict:
     # queue's own loop instead left findings out and reported `unblocks 3` where the graph
     # said 8, which is the disagreement this module was supposed to end.
     graph_rows = capability.item_rows(eng, closed_of=_is_closed)
+    # Built on first use, once per scan: the closed siblings, the journal, the patterns and
+    # the response corpus are read one time, not once per lead.
+    pre_idx = None
+    precheck_flagged = precheck_overridden = 0
     for kind in ("primitives", "leads"):
         # `funnel.tier_items` is the one definition of what an item is: flat `<slug>.md`
         # plus the folder-per-item write-up, and never the tier's own README. A bare
@@ -705,6 +710,20 @@ def scan(eng: Path) -> dict:
                 if undecl_park:
                     park_open += 1
                     row["park_without_closure"] = undecl_park
+            # Leads only: a primitive is a capability that was proven, and a refuted sibling
+            # or a static route says nothing about it. See engine/lead_precheck.py.
+            if kind == "leads" and lead_precheck.enabled():
+                if pre_idx is None:
+                    pre_idx = lead_precheck.Index(eng)
+                reasons = lead_precheck.check(pre_idx, row["file"], funnel.item_name(f), text,
+                                              cls, f.stat().st_mtime)
+                if reasons:
+                    row["precheck"] = reasons
+                    if lead_precheck.overridden(text):
+                        row["precheck_override"] = True
+                        precheck_overridden += 1
+                    else:
+                        precheck_flagged += 1
             if _is_stalled(text):
                 stalled += 1
                 row["stalled"] = True
@@ -733,6 +752,11 @@ def scan(eng: Path) -> dict:
             if not row.get("blocked") and row not in needs_acct:
                 items.append(row)
     _rank_by_what_it_unblocks(items + needs_acct, graph_rows)
+    # After the unblock bonus, not before: a lead whose own hypothesis is already dead on the
+    # record does not become a good lane because of what it would have unblocked had it lived.
+    for r in items + needs_acct:
+        if r.get("precheck") and not r.get("precheck_override"):
+            r["score"] = int(r["score"] * lead_precheck.DEMOTE_FACTOR)
     # Ties broken by file, not by the order the tier happened to be walked in. Two items on
     # 600,000 (`password-reset-guid-surface` and `idor-organizationid-query-params` on
     # bizone/factorco) swapped places in a replay purely because the walk order
@@ -746,6 +770,8 @@ def scan(eng: Path) -> dict:
             "open": items, "needs_account": unlock, "closed": closed, "blocked": blocked,
             "stalled": stalled, "needs_retry": needs_retry, "undeclared_block": undeclared,
             "park_without_closure": park_open,
+            "precheck_flagged": precheck_flagged,
+            "precheck_overridden": precheck_overridden,
             "park_reasons": list(autonomy.retained(eng))}
 
 
@@ -782,7 +808,9 @@ def render(q: dict, top: int) -> str:
            + (f" · {q['undeclared_block']} undeclared block(s), now workable"
               if q.get("undeclared_block") else "")
            + (f" · {q['park_without_closure']} park(s) declared on an OPEN lead"
-              if q.get("park_without_closure") else ""),
+              if q.get("park_without_closure") else "")
+           + (f" · {q['precheck_flagged']} lead(s) look already answered on the record "
+              f"(ranked down, not closed)" if q.get("precheck_flagged") else ""),
            f"accounts held: {', '.join(q['accounts_held']) or 'none'}"]
     out.append(f"\nNEXT (one deep-hunter lane each, drive to PROVEN or close):")
     for r in q["open"][:top]:
@@ -814,8 +842,17 @@ def render(q: dict, top: int) -> str:
         unb = (f" · UNBLOCKS {r['unblocks']} workable item(s) worth "
                f"{r['unblocks_reward']:,} — this is the capability lane") \
             if r.get("unblocks") else ""
+        # Already answered on the record: read the reference first; nothing new -> close
+        # without firing. An override line keeps the rank and still shows the reason.
+        pre = ""
+        if r.get("precheck"):
+            head = lead_precheck.line(r["precheck"])
+            pre = (f" · PRECHECK (override on file, rank kept): {head}"
+                   if r.get("precheck_override") else
+                   f" · PRECHECK — already answered? {head}. Nothing new → "
+                   f"`cbh leads close --as refuted` without firing")
         out.append(f"  {r['score']:>8}  [{r['kind']}/{r['class']} ≤{r['reward']:,}]"
-                   f"{unb}{stale}{retry}{reg}{und}{pwc}  {r['file']}")
+                   f"{unb}{stale}{retry}{reg}{und}{pwc}{pre}  {r['file']}")
         # Paid precedent for THIS lane, unasked. `cbh report-intel` was named in 103 worker
         # briefs in session a0053cc0 and run zero times, because it needs a dataset path and
         # an invented query; here the query comes from the lead file itself. A hint printed

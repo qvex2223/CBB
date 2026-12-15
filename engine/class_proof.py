@@ -24,6 +24,8 @@ it off the ARTIFACTS, never off the prose:
                  ownership boundary
   csrf           a cross-origin PoC document next to the finding
   open-redirect  a hop whose host is not the host we asked
+  cache-poisoning, request-smuggling, subdomain-takeover, cors, race — declared only;
+                 see the block above RULES (each stops at "park" where proof would harm)
 
 Everything else has no class-specific oracle and is graded by `evidence.py` alone.
 Saying "no oracle for this class" out loud is deliberate: a silent pass and a
@@ -58,6 +60,7 @@ IDENTITY_HEADERS = ("authorization", "cookie", "x-api-key", "x-auth-token",
 BROWSER_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".har",
                     ".caido.txt", ".caido.json", ".caido.har", ".burp.txt",
                     ".burp.json", ".burp.har")
+RACE_NAME_RE = re.compile(r"(race|concurren|single.?packet|burst|parallel)", re.I)
 BROWSER_NAME_RE = re.compile(r"(console|devtools|browser|screenshot|alert|execution)",
                              re.I)
 
@@ -102,12 +105,14 @@ class Ctx:
         self.where = where
         self.docs: List[dict] = []
         self.specs: List[dict] = []
+        self.doc_specs: List[Optional[dict]] = []   # one per doc, None where none was found
         for p in artifacts:
             doc = _load(Path(p))
             if doc is None:
                 continue
             self.docs.append(doc)
             spec = _spec_of(Path(p), doc)
+            self.doc_specs.append(spec)
             if spec is not None:
                 self.specs.append(spec)
         # Recursive: one folder per finding, and its artifacts sit in subfolders —
@@ -438,6 +443,345 @@ def _open_redirect(ctx: Ctx) -> tuple[bool, str]:
                    "host we asked")
 
 
+# ---------------------------------------------------------------------------
+# five classes that used to read "not checked" (handoff 7.6)
+#
+# Each one is graded off the recorded steps of ONE PoC, never across unrelated ones, and
+# each says out loud where confirming it would touch somebody else: there the oracle
+# stops at "primitive, park", because the proof itself would be the harm.
+# ---------------------------------------------------------------------------
+def _runs(ctx: Ctx) -> List[List[tuple]]:
+    """Per run: (spec step, recorded step) pairs, only where the counts line up."""
+    out = []
+    for doc, spec in zip(ctx.docs, ctx.doc_specs):
+        steps = (spec or {}).get("steps") if spec else None
+        steps = list(steps) if isinstance(steps, list) and steps else ([spec] if spec else [])
+        for run in doc.get("runs") or []:
+            rec = [st for st in run.get("steps") or [] if isinstance(st.get("result"), dict)]
+            if not rec and isinstance(run.get("result"), dict):
+                rec = [{"url": run["result"].get("url"), "method": "GET",
+                        "verdict": doc.get("final_verdict"), "result": run["result"]}]
+            if steps and len(steps) == len(rec):
+                out.append(list(zip(steps, rec)))
+            elif rec:
+                out.append([({}, r) for r in rec])
+    return out
+
+
+def _hdr(d: dict, name: str) -> str:
+    for k, v in (d or {}).items():
+        if str(k).lower() == name:
+            return str(v)
+    return ""
+
+
+def _query(url: str) -> Dict[str, List[str]]:
+    try:
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(str(url)).query)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+# Headers a request may carry without that being the poisoning input.
+_ORDINARY = set(IDENTITY_HEADERS) | {"accept", "accept-encoding", "accept-language",
+                                     "user-agent", "content-type", "content-length",
+                                     "host", "connection", "cache-control", "pragma"}
+
+
+def _cache_poisoning(ctx: Ctx) -> tuple[bool, str]:
+    """Poisoned once, served to someone else: a second client, no poison, same key."""
+    unbusted = reflected = nocache = ""
+    for run in _runs(ctx):
+        for i, (spec_a, rec_a) in enumerate(run):
+            url = spec_a.get("url") or rec_a.get("url") or ""
+            extra = {k.lower(): str(v) for k, v in (spec_a.get("headers") or {}).items()
+                     if k.lower() not in _ORDINARY and str(v).strip()}
+            body_a = (rec_a.get("result") or {}).get("body") or ""
+            markers = [v for v in extra.values() if len(v) >= 6 and v in body_a]
+            if not markers:
+                continue
+            q = _query(url)
+            if not q:
+                unbusted = url
+                continue
+            # A lane that reuses ONE slug as both the cache buster and the header value
+            # passes on plain URL self-reflection (a canonical link echoes the query),
+            # with no cache in the picture at all. The marker has to be a value the URL
+            # does not already carry.
+            busters = {v for vals in q.values() for v in vals}
+            markers = [m for m in markers if not any(m in b or b in m for b in busters)]
+            if not markers:
+                reflected = url
+                continue
+            for spec_b, rec_b in run[i + 1:]:
+                if (spec_b.get("url") or rec_b.get("url")) != url:
+                    continue
+                sent_b = {k.lower() for k in (spec_b.get("headers") or {})}
+                if sent_b & set(extra):
+                    continue
+                if _identity_of(spec_b) == _identity_of(spec_a):
+                    continue
+                res_b = rec_b.get("result") or {}
+                body_b = res_b.get("body") or ""
+                if not any(m in body_b for m in markers):
+                    continue
+                # Something has to say a CACHE answered the victim leg. Without one of
+                # these the same artifacts fit a server that simply echoes the header on
+                # every request, which is a reflection, not a poisoned entry.
+                hdrs_b = res_b.get("headers") or {}
+                cached = next((h for h in ("age", "x-cache", "x-cache-status",
+                                           "cf-cache-status", "x-served-by",
+                                           "x-proxy-cache", "x-drupal-cache")
+                               if _hdr(hdrs_b, h)), "")
+                if not cached:
+                    nocache = url
+                    continue
+                return True, (f"a second client got the poisoned body back without the "
+                              f"`{sorted(extra)[0]}` header on a busted key ({cached} on the "
+                              f"victim leg): {url[:60]}")
+    if reflected:
+        return False, (f"the reflected value is the cache buster itself ({reflected[:60]}), so the "
+                       "echo proves only that the URL is reflected. Send a marker the URL does "
+                       "not carry, in the unkeyed header, and bust the key with a separate "
+                       "parameter")
+    if nocache:
+        return False, (f"the victim leg got the marker back but no response says a cache answered "
+                       f"it ({nocache[:60]}): no Age, X-Cache, CF-Cache-Status or X-Served-By. A "
+                       "server that echoes the header to everyone looks exactly like this")
+    if unbusted:
+        return False, (f"the poisoned request carried no cache buster ({unbusted[:60]}). A shared "
+                       "key serves the poison to real visitors: that is harm, not proof. Re-run "
+                       "with a unique query parameter on every step")
+    return False, ("no step pair shows it. The proof is one PoC: step 1 sends the unkeyed header "
+                   "on a URL with a unique cache buster and reflects its value; a later step, "
+                   "same URL, no such header and a different cookie jar (or none), gets that "
+                   "value back. A missing Age or X-Cache proves nothing either way")
+
+
+def _request_smuggling(ctx: Ctx) -> tuple[bool, str]:
+    """Our own follow-up request, on its own connection, answered by our smuggled prefix."""
+    no_decl = ""
+    for run in _runs(ctx):
+        for i, (spec_a, rec_a) in enumerate(run):
+            hdrs_a = spec_a.get("headers") or {}
+            # A CL.0 or H2.TE desync carries Content-Length only, so demanding a
+            # Transfer-Encoding header rejected a proven one. The smuggled prefix in the
+            # body is the entry condition; the marker search below is what makes it real.
+            if not spec_a.get("raw") and not _hdr(hdrs_a, "transfer-encoding") \
+                    and not _hdr(hdrs_a, "content-length"):
+                continue
+            sent = str(spec_a.get("raw") or spec_a.get("body") or "")
+            m = re.search(r"\b(?:GET|POST|PUT|DELETE)\s+(/\S*cbh\S*)", sent)
+            if not m:
+                continue
+            marker = m.group(1)
+            # Nothing in this toolkit writes a connection field — `poc_runtime` has no
+            # such key, so `reuse_connection` was only ever set by a test, and a
+            # connection-locked quirk (the attacking socket echoing its own 400) read as
+            # a fresh-connection desync. The finding has to SAY where the follow-up was
+            # sent from, and the capture that shows it is what `**Connection:**` names.
+            fresh = re.search(r"\*\*Connection:\*\*\s*(.+)", ctx.text)
+            for spec_b, rec_b in run[i + 1:]:
+                # The marker must not be anywhere in the follow-up — not in its URL, not
+                # in its body, and not in a header either: a `Referer: …/cbh-…` the app
+                # echoes is an echo of our own request, not an answer to the smuggled one.
+                echo = [str(spec_b.get("url") or ""), str(spec_b.get("body") or ""),
+                        str(spec_b.get("raw") or "")]
+                echo += [str(v) for v in (spec_b.get("headers") or {}).values()]
+                if any(marker in piece for piece in echo):
+                    continue
+                res = rec_b.get("result") or {}
+                if marker in (res.get("body") or "") or marker in str(res.get("final_url") or ""):
+                    if not fresh:
+                        no_decl = marker
+                        continue
+                    return True, (f"a separate request of ours was answered for the smuggled "
+                                  f"`{marker[:40]}`, sent on a fresh connection: "
+                                  f"{fresh.group(1).strip()[:60]}")
+    if no_decl:
+        return False, (f"a later step was answered for `{no_decl[:40]}`, but nothing says that "
+                       "step went out on a NEW connection — and an answer on the ATTACKING "
+                       "connection is a connection-locked quirk, not a desync. Declare "
+                       "`**Connection:** <how the follow-up was sent>` naming the capture "
+                       "(a Caido replay on a fresh socket, a second process) that shows it")
+    return False, ("no desync observed on our own traffic. A strange answer on the attacking "
+                   "connection is a primitive (it may be pipelining or a connection-locked "
+                   "quirk). Proof is a follow-up request of OURS on a NEW connection answered "
+                   "for the smuggled path (`/…cbh…` marker), with `**Connection:**` naming the "
+                   "capture that shows the connection was fresh. Confirming against a shared "
+                   "front end can poison someone else's request: park it as availability / "
+                   "other-user-data instead of firing")
+
+
+def _subdomain_takeover(ctx: Ctx) -> tuple[bool, str]:
+    """Our harmless page on a hidden path of the claimed host, and the main page untouched."""
+    handle = re.search(r"\*\*Handle:\*\*\s*(\S+)", ctx.text)
+    if not handle:
+        return False, ("the finding declares no `**Handle:** <marker>`. The proof is a harmless "
+                       "page on a hidden path of the claimed host carrying that marker in an "
+                       "HTML comment; check the programme's own takeover rules first")
+    claimed = re.search(r"\*\*Claimed-Host:\*\*\s*(\S+)", ctx.text)
+    if not claimed:
+        return False, ("the finding declares no `**Claimed-Host:** <host>`. Without it the gate "
+                       "cannot tell our page on the CLAIMED subdomain from the same page fetched "
+                       "at the provider URL we just registered, which proves only that the "
+                       "provider served us")
+    want = _host(claimed.group(1)) or claimed.group(1).strip().lower()
+    mark = handle.group(1)
+    hit, root_touched, elsewhere, uncommented, not_ok = "", "", "", "", ""
+    for res in ctx.results():
+        url = str(res.get("final_url") or res.get("url") or "")
+        body = res.get("body") or ""
+        path = urllib.parse.urlsplit(url).path or "/"
+        if mark not in body:
+            continue
+        # The marker has to sit INSIDE an HTML comment, not merely in a body that also
+        # holds one: nginx's own `<!-- a padding to disable MSIE … -->` boilerplate on a
+        # 404 that echoes the probe filename satisfied the old `"<!--" in body` test.
+        if not re.search(r"<!--(?:(?!-->).)*?" + re.escape(mark), body, re.S):
+            uncommented = url
+            continue
+        if _host(url) != want:
+            elsewhere = url
+            continue
+        if int(res.get("status") or 0) != 200:
+            not_ok = f"{url} -> {res.get('status')}"
+            continue
+        if path in ("", "/", "/index.html"):
+            root_touched = url
+        else:
+            hit = url
+    if root_touched:
+        return False, (f"the marker is on the main page ({root_touched[:60]}). A takeover PoC "
+                       "goes on a hidden path and leaves the visible site alone")
+    if hit:
+        return True, f"our marker served from a hidden path of the claimed host: {hit[:60]}"
+    if elsewhere:
+        return False, (f"the marker came back from {elsewhere[:60]}, which is not the claimed "
+                       f"host `{want[:40]}`. A page served at the provider URL we registered "
+                       "proves the provider served us, not that the subdomain points at it")
+    if not_ok:
+        return False, (f"the claimed host answered {not_ok[:70]} for the marker page. A 404 or a "
+                       "redirect carrying our marker is the provider's error page, not our site")
+    if uncommented:
+        return False, (f"`{mark[:30]}` appears in {uncommented[:50]} but not inside an HTML "
+                       "comment. A 404 echoing the probe filename beside the server's own "
+                       "comment boilerplate reads the same way")
+    return False, (f"no response carries `{mark[:30]}` inside an HTML comment. A dangling CNAME "
+                   "or an `NXDOMAIN`/`NoSuchBucket` answer is a primitive until the claimed host "
+                   "serves our page")
+
+
+def _cors(ctx: Ctx) -> tuple[bool, str]:
+    """A foreign origin reads our own credentialed data: the header pair AND the PoC page."""
+    header_ok = ""
+    for run in _runs(ctx):
+        for spec, rec in run:
+            res = rec.get("result") or {}
+            hdrs = res.get("headers") or {}
+            acao = _hdr(hdrs, "access-control-allow-origin").strip()
+            acac = _hdr(hdrs, "access-control-allow-credentials").strip().lower()
+            origin = _hdr(spec.get("headers") or {}, "origin").strip()
+            if acac != "true" or not acao or acao == "*" or not _identity_of(spec):
+                continue
+            target = _host(str(res.get("url") or spec.get("url") or ""))
+            # `null` is a real foreign origin (a sandboxed iframe, a `data:` document) and
+            # `_host("null")` is empty, so the classic Origin: null read never reached the
+            # pass branch. It is accepted when the server echoed it back verbatim.
+            if acao.lower() == "null" and origin.lower() == "null":
+                header_ok = f"Origin: null with credentials on {target}"
+            elif _host(acao) and _host(acao) != target and (not origin or acao == origin):
+                header_ok = f"{acao} with credentials on {target}"
+    # Any .html under the finding folder used to satisfy this: a saved response in
+    # artifacts/, a report/preview.html. The page has to actually do the credentialed
+    # cross-origin read, and a browser artifact (screenshot + console record) proves the
+    # same thing more strongly than an .html nobody ran.
+    docs = [f for f in ctx.files if f.suffix.lower() in (".html", ".htm")]
+    reads = []
+    for f in docs:
+        try:
+            src = f.read_text(encoding="utf-8", errors="replace")[:200_000]
+        except OSError:
+            continue
+        creds = re.search(r"credentials\s*:\s*[\"']include[\"']|withCredentials\s*=\s*true",
+                          src, re.I)
+        fetches = re.search(r"\b(?:fetch|XMLHttpRequest|\.open)\s*\(", src, re.I)
+        if creds and fetches:
+            reads.append(f)
+    browser = [f for f in ctx.files
+               if f.suffix.lower() in BROWSER_SUFFIXES or BROWSER_NAME_RE.search(f.name)]
+    if header_ok and reads:
+        return True, f"{header_ok}, read by {reads[0].name}"
+    if header_ok and browser:
+        return True, f"{header_ok}, read in the browser ({browser[0].name})"
+    if header_ok and docs:
+        return False, (f"the server trusts {header_ok}, and the folder holds {docs[0].name}, but "
+                       "no .html in it performs a credentialed read (`credentials: 'include'` or "
+                       "`withCredentials = true` with a fetch/XHR). A saved response or a report "
+                       "preview is not the PoC page")
+    if header_ok:
+        return False, (f"the server trusts {header_ok}, but no .html PoC reads the data from that "
+                       "origin. Browsers block more than the headers suggest (SameSite, "
+                       "third-party cookies): the page doing the read is the proof")
+    return False, ("no credentialed request answered with a foreign "
+                   "Access-Control-Allow-Origin plus Allow-Credentials: true. `*` cannot carry "
+                   "credentials and an echoed origin without credentials reads only public data")
+
+
+def _race(ctx: Ctx) -> tuple[bool, str]:
+    """An invariant broken by CONCURRENT requests on our own account, read back after.
+
+    `poc_runtime` fires its steps one after another and has no concurrency primitive, so
+    no spec it runs can show a race: two sequential POSTs the app is supposed to allow
+    twice, plus any GET whose `expect` passed, used to read as proven here. The burst
+    itself therefore has to come from something that can send one — `caido_race_window_send`
+    (single-packet / last-byte sync), a Caido export, a `ThreadPoolExecutor` driver kept
+    beside the finding — and the finding has to point at it on a `**Concurrency:**` line.
+    """
+    inv = re.search(r"\*\*Invariant:\*\*\s*(.+)", ctx.text)
+    if not inv:
+        return False, ("the finding states no `**Invariant:** …` (e.g. \"coupon applies once\", "
+                       "\"balance never below zero\"). A race is proven by an invariant broken "
+                       "on our own account, not by two 200s")
+    claim = inv.group(1).strip()[:50]
+    conc = re.search(r"\*\*Concurrency:\*\*\s*(.+)", ctx.text)
+    # The witness: a capture a concurrent sender wrote. A name is enough to find it; its
+    # presence beside the finding is what the gate requires.
+    witness = [f for f in ctx.files
+               if RACE_NAME_RE.search(f.name) or f.suffix.lower() in (".caido", ".har")]
+    burst = ""
+    for run in _runs(ctx):
+        writes: Dict[str, int] = {}
+        for spec, rec in run:
+            method = str(spec.get("method") or rec.get("method") or "GET").upper()
+            url = str(spec.get("url") or rec.get("url") or "")
+            if method != "GET":
+                # One URL AND one method: a DELETE followed by a POST to the same path is
+                # a workflow, not a burst.
+                writes[f"{method} {url}"] = writes.get(f"{method} {url}", 0) + 1
+                continue
+            hot = [u for u, n in writes.items() if n >= 2]
+            if hot and str(rec.get("verdict", "")).upper() == "PASS" and (spec.get("expect") or {}):
+                burst = f"{max(writes.values())} writes to {hot[0][:50]}"
+    if not burst:
+        return False, (f"`{claim}` is stated but no run shows two or more of the SAME write "
+                       "followed by a GET whose `expect` passed on the broken state. Count the "
+                       "whole burst against the pacing budget, and keep it on our own account")
+    if not conc:
+        return False, (f"`{claim}`: the run holds {burst}, but nothing says they were sent "
+                       "CONCURRENTLY — and `poc_runtime` fires steps one after another, so a "
+                       "sequential double-submit the app allows twice looks exactly like this. "
+                       "Declare `**Concurrency:** <sender and window>` (e.g. "
+                       "`caido_race_window_send, single-packet, 20 requests`)")
+    if not witness:
+        return False, (f"`{claim}`: `**Concurrency:** {conc.group(1).strip()[:40]}` is declared "
+                       "but the folder holds no capture from a concurrent sender (a Caido "
+                       "export, a `*race*` artifact, a .har). The declaration is the claim; the "
+                       "capture is the proof")
+    return True, (f"`{claim}` read back broken after {burst}, sent concurrently "
+                  f"({conc.group(1).strip()[:40]}; {witness[0].name})")
+
+
 RULES: Dict[str, tuple[str, Callable[[Ctx], tuple[bool, str]]]] = {
     "xss": ("execution, not reflection", _xss),
     "sqli": ("a time delta or the database's own output", _sqli),
@@ -452,6 +796,16 @@ RULES: Dict[str, tuple[str, Callable[[Ctx], tuple[bool, str]]]] = {
     # and had no oracle, so `cbh triage` graded it as "not checked". It is the one class whose
     # artifact is most often a grep hit rather than a request.
     "secret-exposure": ("the credential authenticating, not its presence", _secret_exposure),
+    # Declared classes only: none of these is added to lead_queue.CLASS_WORDS, so no lead is
+    # re-classified or re-priced by this change. `**Class:** cors` reaches the CORS oracle;
+    # a title that says CORS still guesses `data-exposure`, exactly as before.
+    "cache-poisoning": ("a second client served the poison on a busted key", _cache_poisoning),
+    "request-smuggling": ("our own follow-up answered for the smuggled request",
+                          _request_smuggling),
+    "subdomain-takeover": ("our marker on a hidden path of the claimed host",
+                           _subdomain_takeover),
+    "cors": ("a foreign origin reading credentialed data, with the PoC page", _cors),
+    "race": ("a stated invariant read back broken after the burst", _race),
 }
 
 

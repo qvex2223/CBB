@@ -516,6 +516,14 @@ def brief_for(item: dict, eng: Path, graph: dict, requests: int, role: str) -> d
         "severity_claimed": item.get("severity_claimed", ""),
         "evidence": item.get("evidence", ""),
         "refute_reason": item.get("refute_reason", ""),
+        # engine/lead_precheck.py: the record already answers this lead (a refuted sibling,
+        # a rejected journal row, a route that never moved, a confirmed duplicate). The lane
+        # reads those references BEFORE its first request.
+        "precheck": list(item.get("precheck") or []),
+        "precheck_override": bool(item.get("precheck_override")),
+        # engine/pacing.py serves the most valuable waiting lane first; the lane passes its
+        # lead's score to bbcurl as CBH_LANE_SCORE (see `transport` in render()).
+        "score": int(item.get("score") or 0),
         # `cbh leads close` reads leads/ and primitives/. A finding is closed by the
         # verdict the refuter appends to the finding file itself, and a census batch
         # closes by the leads it writes — pointing all three at one command made two
@@ -657,6 +665,15 @@ def wave(program: str = "", slots: int = 0, role: str = "") -> dict:
     unconfirmed = len(unproven) + len(unrefuted_findings)
     refute_room, unattacked_room = refuter_share(slots, role, other_work, unconfirmed)
     seen_refuter: set[str] = set()
+    # `engine/pacing.py` serves the highest CBH_LANE_SCORE waiting first, and a refuter
+    # lane carried no score at all (`score` is read off the queue row, which a refuter
+    # lane does not have) — so the lane the stop gate DEMANDS queued at the pacing budget
+    # behind every hunter it is supposed to precede. A kill attempt on this hunt's own
+    # claim outranks the queue's best lead by two, an unattacked backlog claim by one.
+    # The header already prints the refuter lanes first; this is the same order at the
+    # transport, where a tie would have been broken by arrival instead.
+    top_score = max([int(i.get("score") or 0) for i in (queue.get("open") or [])] or [0])
+    top_score = max(top_score, 1)
     if refute_room:
         for f in unproven:
             if len(lanes) >= refute_room:
@@ -669,6 +686,7 @@ def wave(program: str = "", slots: int = 0, role: str = "") -> dict:
                 "severity_claimed": f.get("severity", ""),
                 "evidence": f.get("evidence", ""),
                 "refute_reason": "claimed in this hunt with no PASSing PoC behind it",
+                "score": top_score + 2,
                 "reward": 0, "age_days": 0}))
         # A finding needing a kill attempt is NOT backlog: it is this hunt's own claim,
         # so it does not compete for `unattacked_room` (a third of the wave). Before
@@ -694,6 +712,7 @@ def wave(program: str = "", slots: int = 0, role: str = "") -> dict:
                 "severity_claimed": u.get("severity", ""),
                 "evidence": "",
                 "refute_reason": u.get("why", ""),
+                "score": top_score + (2 if u.get("tier") == "findings" else 1),
                 "reward": 0, "age_days": 0}))
     # An item whose missing capability IS an account the operator is already holding
     # open goes last, labelled. It is not dropped: the unauthenticated arms are still
@@ -880,6 +899,15 @@ def render(w: dict) -> str:
             meta.append("STALLED (a previous lane died before answering it)")
         if meta:
             L.append(f"  meta      {' · '.join(meta)}")
+        if b.get("precheck"):
+            first = "override on file — the author says the record is not the whole story" \
+                if b.get("precheck_override") else \
+                "read these BEFORE the first request; if nothing in this lead is new since, close"
+            L.append(f"  PRECHECK  {first}")
+            if not b.get("precheck_override"):
+                L.append(f"            it `--as refuted --note 'precheck: <ref>'` and hand back — zero requests")
+            for r in b["precheck"][:3]:
+                L.append(f"            {r['signal']}: {_cut(r['detail'], 110)} — {r['ref']}")
         if b["needs"]:
             L.append(f"  needs     {', '.join(b['needs'][:3])}")
         if b.get("network_wall"):
@@ -962,7 +990,8 @@ def render(w: dict) -> str:
         # reads as evidence is worse than a missing line.
         if b["precedent"] and b["role"] != "refuter":
             L.append(f"  precedent {_cut(b['precedent'], 230)}")
-        L.append(f"  transport CBH_PROJECT={w['engagement']} bbcurl — the only transport; "
+        score_env = f" CBH_LANE_SCORE={b['score']}" if b.get("score") else ""
+        L.append(f"  transport CBH_PROJECT={w['engagement']}{score_env} bbcurl — the only transport; "
                  f"impact unproven means primitives/, not findings/")
         L.append(f"  close     {b['close']}")
 

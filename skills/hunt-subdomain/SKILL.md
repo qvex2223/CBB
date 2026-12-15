@@ -218,6 +218,27 @@ If you cannot show the provider resource is *currently unclaimed and claimable*,
 
 ---
 
+## What `cbh triage` needs for this class (`engine/class_proof.py`)
+
+Declare all three:
+
+```
+**Class:** subdomain-takeover
+**Handle:** <the marker served from our registered resource>
+**Claimed-Host:** <the target subdomain we claim>
+```
+
+`**Claimed-Host:**` is the one the gate cannot infer: a 200 serving our marker from the
+PROVIDER URL where the resource was registered proves the provider served us, not that the
+target's name resolves to it. The oracle wants a 200 from the claimed host itself, with the
+marker inside an HTML comment on a hidden path — `/` is the target's own page, and a 404
+whose body merely echoes the handle beside nginx's friendly-error padding
+(`<!-- a padding to disable MSIE and Chrome friendly error page -->`) is rejected.
+
+A dangling CNAME with no served marker is a primitive, not a finding.
+
+---
+
 ## Real Impact Examples
 
 **Scenario A — Trusted Brand Phishing via Abandoned SaaS (Snapchat/UserVoice)**
