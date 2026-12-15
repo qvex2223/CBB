@@ -134,6 +134,23 @@ Deterministic backing for most of it:
 → `cbh vectors seed-from-manifest` → `cbh vectors next` → `cbh poc-run` → `cbh triage`
 → `cbh report`.
 
+## PART 2.5: SPEND THE RECORD BEFORE THE BUDGET
+
+Four commands answer from what we already captured, at 0 requests. Run them before the first
+payload of a session on an estate that has history:
+
+- `cbh passive-authz --engagement <eng>` — canary crossings, anonymous writes, existence
+  oracles and a RETEST list out of the audit trail, HAR and Caido history.
+- `cbh coverage --project <eng> --passes` — which request dimensions were NEVER moved here.
+  A pass with no findings and no attribution is recorded `unattributed`, not as saturation.
+- `cbh rarity --engagement <eng>` — the stored response corpus ranked rarest-first, so the one
+  answer that differs gets read instead of forty that do not.
+- `cbh features terms` — what the programme's own changelog says it just shipped; new code is
+  where the authorization is youngest.
+
+Then, and only then, the two bounded senders: `cbh reflect-map --param <p> <url>` before
+choosing a payload, and `cbh param-discover <url>` for the parameters nobody published.
+
 ## PART 3: NAVIGATION & TIMING
 
 ### Non-Linear Navigation Quick Reference

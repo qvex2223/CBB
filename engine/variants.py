@@ -510,7 +510,10 @@ def propagate(eng: Path, finding: Path, *, cap: Optional[int] = None, dry_run: b
                "endpoint": f"{ep['method']} {ep['netloc']}{ep['path']}", "key": key}
         if not dry_run:
             leads.mkdir(parents=True, exist_ok=True)
-            (leads / name).write_text(lead_text(eng, src, row, key), encoding="utf-8")
+            # Atomic: `cbh leads` reads this folder while other lanes write into it, and a
+            # half-written lead reads as an item with no class and no chain line.
+            import filelock  # noqa: PLC0415
+            filelock.write_atomic(leads / name, lead_text(eng, src, row, key))
         out["queued"].append(rec)
     out["dry_run"] = dry_run
     return out

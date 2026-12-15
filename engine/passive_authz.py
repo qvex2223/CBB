@@ -922,12 +922,14 @@ def emit_leads(result: dict, eng: Path) -> List[Path]:
         p = d / f"passive-{f['kind'].lower()}-{_slug(f['method'] + '-' + obj)[:60]}-{tag}.md"
         if p.exists():
             continue
-        p.write_text(lead_text(f), encoding="utf-8")
+        import filelock  # noqa: PLC0415
+        filelock.write_atomic(p, lead_text(f))
         written.append(p)
     if result.get("retest"):
         p = d / "passive-retest-queue.md"
         if not p.exists():
-            p.write_text(retest_text(result["retest"]), encoding="utf-8")
+            import filelock  # noqa: PLC0415
+            filelock.write_atomic(p, retest_text(result["retest"]))
             written.append(p)
     return written
 

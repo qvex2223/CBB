@@ -55,6 +55,13 @@ cannot back a report. Use `bbcurl` for anything the pipeline does not cover, and
 `bb-local-toolkit` before writing a command around a tool — several named in the references
 are not installed on this box.
 
+## Bundles before hosts
+
+The host-name census is used up on most estates here: breadth comes from ROUTE names.
+`cbh js-recon <url>` walks webpack/vite/Next lazy chunks (bounded: no `RequestBroker` is a
+refusal, `--max-requests 150`, one fetch per URL) and `cbh features terms` says which of the
+routes it finds the programme itself just shipped.
+
 ## Related Skills & Chains
 
 - **`offensive-osint`** — When recon needs concrete probes / wordlists / regexes beyond the basic pipeline. Workflow primitive: this skill produces the URL set; `offensive-osint` provides the secret regexes, GraphQL/Swagger paths, and identity-fabric probes you apply to that URL set.

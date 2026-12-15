@@ -37,6 +37,16 @@ Under an **authorized** engagement, discover as completely as possible: **backen
 
 ---
 
+## The three request-cheap starters
+
+- `cbh js-recon <url>` — webpack/vite/Next lazy chunks and the routes inside them, one fetch
+  per URL and `--max-requests 150`; this is how a bundle's route table enters the record.
+- `cbh param-discover <url> [--where query|header|json]` — hidden parameters, headers and JSON
+  keys in batches, bisected and verified; echoes are stripped before anything counts, and a
+  route whose answer moves with the NUMBER of parameters says so instead of inventing names.
+- `cbh reflect-map --param <p> <url>` — where a parameter lands and what survives, before any
+  payload is chosen.
+
 ## Boundaries and prohibitions (agents must read · violation means going out of bounds)
 
 This skill **only performs API / parameter-surface reconnaissance**; it is not the vulnerability-hunting or exploitation phase.

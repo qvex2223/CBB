@@ -979,12 +979,27 @@ def main(argv=None) -> int:
             for lead in diff["leads"]:
                 print(f"  [{lead['kind']}] {lead['why']}")
     if a.manifest:
-        manifest = json.loads(a.manifest.read_text())
-        n = merge_into_manifest(manifest, results, diff)
-        (a.out or a.manifest).write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-        print(f"manifest: {n} operation(s) updated")
+        # Read-modify-write of a file other lanes also merge into: under the lock, or the
+        # last writer silently drops every parameter a sibling found in the meantime.
+        import filelock  # noqa: PLC0415
+        counted = {}
+
+        def _merge(manifest):
+            counted["n"] = merge_into_manifest(manifest, results, diff)
+            return manifest
+
+        target = a.out or a.manifest
+        if target == a.manifest:
+            filelock.update_json(a.manifest, _merge)
+        else:
+            manifest = json.loads(a.manifest.read_text())
+            counted["n"] = merge_into_manifest(manifest, results, diff)
+            filelock.write_atomic(target, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        print(f"manifest: {counted.get('n', 0)} operation(s) updated")
     elif a.out:
-        a.out.write_text(json.dumps({"results": results, "differentials": diff}, indent=2, ensure_ascii=False))
+        import filelock  # noqa: PLC0415
+        filelock.write_atomic(a.out, json.dumps({"results": results, "differentials": diff},
+                                                indent=2, ensure_ascii=False))
     if a.json:
         print(json.dumps({"results": results, "differentials": diff}, indent=2, ensure_ascii=False))
     return 0

@@ -62,6 +62,9 @@ IDENTITY_HEADERS = ("authorization", "cookie", "x-api-key", "x-auth-token",
 
 # Artifacts only a browser or a proxy can produce. `.result.json` is deliberately not
 # here: that is `poc_runtime`'s own record of bytes on the wire.
+# Tier directories: a `where` equal to one of these is SHARED by every item in it.
+TIER_DIR_NAMES = ("findings", "primitives", "leads", "refutations", "blocked-tests")
+
 BROWSER_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".har",
                     ".caido.txt", ".caido.json", ".caido.har", ".burp.txt",
                     ".burp.json", ".burp.har")
@@ -105,9 +108,11 @@ TIME_DELTA_FACTOR = 3.0     # and it must dwarf the fast arm, not edge past it
 class Ctx:
     """Everything a rule may look at. Loaded once, read by whichever rule runs."""
 
-    def __init__(self, text: str, artifacts: List[Path], where: Path):
+    def __init__(self, text: str, artifacts: List[Path], where: Path,
+                 name: str = ""):
         self.text = text or ""
         self.where = where
+        self.name = name or ""
         self.docs: List[dict] = []
         self.specs: List[dict] = []
         self.doc_specs: List[Optional[dict]] = []   # one per doc, None where none was found
@@ -125,13 +130,30 @@ class Ctx:
         # read the acmeshop javascript-scheme XSS as execution-unproven while its
         # screenshot and CDP log sat one level down (measured 2026-11-13). Bounded so a
         # finding folder holding a crawl cannot stall the gate.
+        # ... but a FLAT item's `where` is the whole tier (`primitives/`), not its own
+        # folder, so an unscoped rglob there credits it with every sibling's artifacts.
+        # Measured 2026-12-15: a flat `primitives/<slug>.md` xss claim whose browser arm
+        # recorded `marker=null` on all four arms was graded "execution observed outside
+        # poc_runtime" off `attach-blob-survives-deletion/` and
+        # `doc-readonly-member-publishes-owner-folder-report/` screenshots — two OTHER
+        # items. A tier-level `where` is therefore scoped to the item's own name: its
+        # `<name>.*` siblings and its optional `<name>/` subfolder.
         self.files = []
         if where.is_dir():
+            scope = None
+            if name and where.name.lower() in TIER_DIR_NAMES:
+                scope = (where / name, f"{name}.")
             for q in sorted(where.rglob("*")):
-                if q.is_file():
-                    self.files.append(q)
-                    if len(self.files) >= MAX_FILES:
-                        break
+                if not q.is_file():
+                    continue
+                if scope is not None:
+                    own_dir, own_prefix = scope
+                    if not (q.name.startswith(own_prefix)
+                            or own_dir == q.parent or own_dir in q.parents):
+                        continue
+                self.files.append(q)
+                if len(self.files) >= MAX_FILES:
+                    break
 
     # -- views over the artifacts ------------------------------------------------
     def results(self) -> List[dict]:
@@ -1405,9 +1427,9 @@ def grade(text: str, artifacts: List[Path], where: Path, name: str = "") -> Dict
                 "need": "", "reason": (f"no class-specific oracle for `{cls}`"
                                        if cls else "the finding declares no class")}
     need, fn = rule
-    ctx = Ctx(text, artifacts, where)
-    ctx.name = name  # the finding's stem: whose nonce file is whose in a flat findings/
-    ok, reason = fn(ctx)
+    # `name` is the finding's stem: whose nonce file is whose in a flat findings/, and
+    # which artifacts a tier-level `where` may credit to this item.
+    ok, reason = fn(Ctx(text, artifacts, where, name))
     return {"class": cls, "class_source": source, "checked": True, "ok": ok,
             "need": need, "reason": reason}
 

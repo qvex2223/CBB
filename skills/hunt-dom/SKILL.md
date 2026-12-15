@@ -45,6 +45,13 @@ user bio / display name / comment / markdown preview / SVG upload / CMS rich-tex
 
 ---
 
+## Before the first payload: `cbh reflect-map --param <p> <url>`
+
+Where the input lands (HTML text, attribute, JS string, template, URL) and which of
+`< > " ' ` & / \` survive there, measured instead of guessed. A sink the map says is
+HTML-escaped in every context is not worth a clobbering payload; one where `=` or
+`<`+`>` survive in an attribute is the breakout to spend the lane on.
+
 ## Phase 1 — DOM Clobbering
 
 ```bash

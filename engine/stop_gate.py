@@ -346,6 +346,25 @@ def _item_is_dead(text: str) -> bool:
 REFUTE_RERUN_VERDICTS = ("INCOMPLETE",)
 
 
+def _newest_refute_record(item: Path):
+    """The most recent refutation record beside this item, or None.
+
+    `cbh refute` writes `<stem>.refute.json`, but a lane whose stem record is stale
+    BY OBJECT — fired at an object that no longer exists, so a re-run of it is vacuous
+    by measurement — writes a dated sibling instead (`<stem>.refute-fresh-<date>.json`).
+    Matching only the exact name made every such sibling invisible, so an item refuted
+    hours earlier still reported as never-attacked. Measured 2026-12-15 on
+    `notes-ui-unshare-leaves-attachment-folder-public`: five dated siblings on disk, the
+    flag raised three times, and three lanes spent re-deriving the same verdict before a
+    refuter traced it here. Newest by mtime wins, so the freshest arms decide the gap.
+    """
+    cands = sorted(
+        (c for c in item.parent.glob(item.stem + ".refute*.json") if c.is_file()),
+        key=lambda c: c.stat().st_mtime,
+    )
+    return cands[-1] if cands else None
+
+
 def _refute_gap(item: Path) -> str:
     """Why this claim still needs a kill attempt, or "" if one already covered it.
 
@@ -356,8 +375,8 @@ def _refute_gap(item: Path) -> str:
     own claim line; and a record written before the claim's last edit, where the
     arms were fired at a text that has since changed.
     """
-    rec = item.with_name(item.stem + ".refute.json")
-    if not rec.is_file():
+    rec = _newest_refute_record(item)
+    if rec is None:
         return "no refutation has ever been fired at it"
     try:
         data = json.loads(rec.read_text(encoding="utf-8", errors="replace"))

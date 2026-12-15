@@ -7,6 +7,25 @@ versioning is loosely [SemVer](https://semver.org/) at the bundle level.
 ## [Unreleased]
 
 ### Added
+- **Eleven request-economy methods, as eight `cbh` commands.** `cbh passive-authz`
+  (`engine/passive_authz.py`) reads authorization oracles out of history already
+  captured — canary crossings, anonymous writes, existence oracles, a RETEST list —
+  at 0 requests; `cbh policy` (`engine/policy.py`) writes the per-feature
+  authorization policy a sweep is graded against; `cbh rarity`
+  (`engine/response_rank.py`) ranks many similar responses, corpus files included,
+  rarest-first and share-normalised across unequal groups; `cbh coverage`
+  (`engine/coverage.py`) prints the request dimensions never moved, and records a
+  pass with no findings and no attribution as `unattributed` rather than saturation;
+  `cbh variants` (`engine/variants.py`) queues a CONFIRMED bug's siblings as leads;
+  `cbh features` (`engine/feature_signal.py`) turns the programme's own changelog
+  into a priority; `cbh reflect-map` (`engine/reflection_context.py`) maps where an
+  input lands and what survives before any payload; `cbh param-discover`
+  (`engine/param_discovery.py`) finds hidden parameters, headers and JSON keys in
+  bisected batches; `cbh js-recon` (`engine/js_recon.py`) walks webpack/vite/Next
+  lazy chunks. Documented in `AGENTS.md`, `docs/orchestrator.md`, `bb-methodology`
+  (PART 2.5), `api-recon`, `web2-recon`, `hunt-idor`, `hunt-dom` and
+  `hunt-differential`. Tests: `tests/test_newmethods_fixes_2026_12_15.py` plus the
+  per-module suites.
 - **`cbh dedup <finding.md>` (`engine/dedup.py`) — same-run duplicate check.**
   The external half of Gate 2 (Hacktivity/GitHub/changelog) already existed;
   this is the self-dedup half: compares a finding against its engagement

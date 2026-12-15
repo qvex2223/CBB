@@ -1353,7 +1353,8 @@ def main(argv=None) -> int:
                         max_requests=a.max_requests, probe_limit=a.probe_limit)
     man = to_manifest(res, target=urlsplit(a.seeds[0]).hostname or "")
     if a.out:
-        Path(a.out).write_text(json.dumps(man, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        import filelock  # noqa: PLC0415
+        filelock.write_atomic(Path(a.out), json.dumps(man, indent=2, ensure_ascii=False) + "\n")
         print(f"{a.out}: {man['counts']['operations']} operation(s)")
     for ep in res["endpoints"]:
         ans = ep.get("answer") or {}

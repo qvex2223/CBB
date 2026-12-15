@@ -568,10 +568,12 @@ def record_pass(project_dir: Path, pass_id: str, *, seed: str = "", prompt: str 
            "findings": sorted(set(findings)) if findings is not None else snap["findings"],
            "coverage": sorted(set(coverage)) if coverage is not None else snap["coverage"],
            "attribution": snap["attribution"]}
-    p = passes_path(project_dir)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+    # Six lanes finish passes at once and this ledger is one file: appended under a lock
+    # and fsynced, so two records cannot interleave mid-line (a record carrying its
+    # findings and coverage lists is well past the 4 KiB a bare O_APPEND keeps atomic).
+    import filelock  # noqa: PLC0415
+    filelock.append_line(passes_path(project_dir),
+                         json.dumps(rec, ensure_ascii=False, sort_keys=True))
     return rec
 
 

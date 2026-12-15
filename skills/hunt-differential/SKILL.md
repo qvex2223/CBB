@@ -65,6 +65,14 @@ varied — because a plan that exists is not coverage.
    - **they agree** → `/remember --result rejected`, naming the axis. That is a
      real result and it stops the next session redoing it.
 
+## The policy decides what a same answer means
+
+`cbh policy draft <feature>` writes `Targets/<eng>/policy/<feature>.json` — who may do what,
+once — and `cbh policy check` grades a sweep against it: a PRINCIPAL-SAME-ANSWER row on a
+route the policy says both sides may use is dropped, and one on a route it says they may not
+is a POLICY-VIOLATION. Without it the axis prints rows nobody can grade. A `draft` policy is
+refused until the operator confirms it, so it never grades a hunt on a guess.
+
 ## The verdict hints that actually matter
 
 - **"an identical answer means the check is a stub"** — on `auth-strip` and

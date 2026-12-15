@@ -48,7 +48,20 @@ re-firing a failed navigation) · `cbh tools doctor [--start]` (Caido/Playwright
 always FAILED — Burp not installed) · `cbh queue` · `cbh chain-graph` (add
 `**Chain:** needs \`x\` · gives \`y\`` to every primitive) · `cbh vectors next` · `cbh yield` ·
 `cbh errors` · `cbh limits` · `cbh crew` · `cbh identity new <url>` ·
-`cbh freeroam` · `cbh census --project <eng> --seed` · `cbh diffprobe <url>` · `/cve` +
+`cbh freeroam` · `cbh census --project <eng> --seed` · `cbh diffprobe <url>` ·
+**the request-free set, run BEFORE a lane spends its budget** — `cbh passive-authz --engagement
+<eng>` (authorization oracles over history we already captured: canary crossings, anonymous writes,
+existence oracles, and a RETEST list; 0 requests unless `--replay`) · `cbh rarity --engagement <eng>`
+(ranks a stored response corpus rarest-first, so the one answer that differs is read instead of 40
+that do not) · `cbh coverage --project <eng> --passes` (which request dimensions were NEVER moved on
+this estate) · `cbh features terms` (what the programme's own changelog says it just shipped, as a
+priority on new routes) · `cbh variants <confirmed finding>` (queues that bug's siblings as leads —
+one proof, N lanes) · `cbh policy draft|check|expect` (per-feature authorization policy in
+`Targets/<eng>/policy/<feature>.json`; `check` grades a sweep against it, a `draft` policy is refused
+until the operator confirms it) — and two that DO send: `cbh reflect-map --param <p> <url>` (where an
+input lands and what survives, before any payload) · `cbh param-discover <url>` (hidden
+parameters/headers/JSON keys in batches, `--max-requests` bounded) · `cbh js-recon <url>`
+(webpack/vite/Next lazy chunks, `--max-requests 150` and one fetch per URL) · `/cve` +
 `Targets/CVE-DIGEST.md` (ledger rows are keyword matches, fingerprint before believing) ·
 `python3 scripts/pattern-analytics.py --stack "<stack>" --recommendations` ·
 `python3 engine/program_scout.py` · `heavy-run -- <cmd>` (**mandatory** for
