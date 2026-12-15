@@ -104,7 +104,8 @@ def fire(v: Dict, env: Dict) -> Dict:
             "status": code, "exit": rc, "bytes": len(data),
             "sha": hashlib.sha256(data).hexdigest()[:16], "elapsed": round(time.time() - t0, 2),
             "layer": {k: headers[k] for k in LAYER_HEADERS if k in headers},
-            "marker_echo": False if not data else None, "_body": data, "stderr": err if rc else ""}
+            "marker_echo": False if not data else None, "_body": data, "_headers": headers,
+            "stderr": err if rc else ""}
 
 
 def judge(results: List[Dict], marker: str) -> Dict:
@@ -118,6 +119,16 @@ def judge(results: List[Dict], marker: str) -> Dict:
         ctrl["marker_echo"] = marker.encode() in ctrl_body or marker in ctrl["layer"].get("location", "")
     echo_is_noise = bool(ctrl and ctrl.get("marker_echo"))
     for r in results:
+        hdrs = r.pop("_headers", None)
+        if "_body" in r:
+            # Rarity features before the body is dropped: `cbh rarity` ranks these across
+            # many diffprobe reports, where the per-URL baseline/control rule cannot look.
+            try:
+                import response_rank  # noqa: PLC0415
+                r["fp"] = response_rank.fingerprint(r["status"], hdrs if hdrs is not None else r["layer"],
+                                                    r["_body"], r["bytes"])
+            except Exception:  # noqa: BLE001
+                pass
         body = r.pop("_body", b"")
         loc = r["layer"].get("location", "")
         r["marker_echo"] = marker.encode() in body or marker in loc

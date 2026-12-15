@@ -21,6 +21,11 @@ Safety, in order of strictness:
 
 CLI:
     python3 engine/sweep.py manifest.json [--axes a,b] [--hosts h1,h2] [--limit 40] [--dry-run]
+                           [--canary-a ACCOUNT --canary-b ACCOUNT]
+
+principal-swap is judged by ownership, not by "did the body change": A's canary (from
+`cbh accounts seed`, or env CBH_CANARY_A/B) in B's answer is CANARY-CROSSED; B getting
+A's answer byte-for-byte is PRINCIPAL-SAME-ANSWER; B getting its own row is clean.
 """
 from __future__ import annotations
 
@@ -38,6 +43,8 @@ from typing import Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import diff_matrix  # noqa: E402
+import policy as policy_mod  # noqa: E402
+import response_rank  # noqa: E402
 from request_broker import RequestBlocked, RequestBroker  # noqa: E402
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -108,8 +115,8 @@ def fire(broker: RequestBroker, spec: dict, timeout: float = 25.0, insecure: boo
     elapsed = (time.time() - t0) * 1000
     try:
         broker.record_response(spec["url"], spec["method"], status, raw, rh, elapsed)
-    except Exception:  # noqa: BLE001 - capture failing must not lose the observation
-        pass
+    except Exception as exc:  # noqa: BLE001 - capture failing must not lose the observation
+        broker.record_failed_audit(spec["url"], spec["method"], exc)
     return {"status": status, "headers": rh, "body": raw.decode("utf-8", "replace"),
             "bytes": len(raw), "ms": round(elapsed)}
 
@@ -132,8 +139,62 @@ def _keys(body: str) -> set:
     return out
 
 
-def classify(axis: str, base: dict, probe: dict) -> Optional[dict]:
-    """A finding-candidate for this pair, or None. Rules are deliberately blunt."""
+# A shared answer that carries no one's data is not an ownership leak.
+_TRIVIAL_BODY = re.compile(r'(?s)^\s*(\{\s*\}|\[\s*\]|null|true|false|"?ok"?|\{\s*"(ok|success|status)"\s*:\s*(true|"ok")\s*\})?\s*$', re.I)
+
+
+def canaries_from_env(env=None) -> Dict[str, List[str]]:
+    """CBH_CANARY_A / CBH_CANARY_B (comma-separated), the same env convention as the
+    tokens; `.sweep-env` can carry them beside CBH_TOKEN_A/B."""
+    env = os.environ if env is None else env
+    out: Dict[str, List[str]] = {}
+    for slot in ("A", "B"):
+        vals = [v.strip() for v in str(env.get("CBH_CANARY_" + slot) or "").split(",") if v.strip()]
+        if vals:
+            out[slot] = vals
+    return out
+
+
+def classify_principal_swap(base: dict, probe: dict,
+                            canaries: Optional[Dict[str, List[str]]] = None) -> Optional[dict]:
+    """Baseline = A reads A's object; probe = B reads the SAME object id.
+
+    This is the opposite question to identity-headers. diff_matrix's hint for the axis
+    is "B must NOT see or mutate A's object; a shared answer is the bug", so:
+      * A's canary anywhere in B's answer (any status)   -> CANARY-CROSSED (strong)
+      * B's answer byte-identical to A's, non-trivial 2xx -> PRINCIPAL-SAME-ANSWER (lead)
+      * B answered with a different body, or was denied   -> None: an owner-scoped
+        endpoint returning B's own row is the SAFE answer, not a lead
+    Until 2026-12-15 this axis shared the identity-headers rule and was read inverted:
+    the IDOR came back None and the owner-scoped endpoint came back as the lead."""
+    canaries = canaries or {}
+    bs, ps = base["status"], probe["status"]
+    ok = lambda s: 200 <= s < 300  # noqa: E731
+    for c in canaries.get("A") or []:
+        if c and c in probe["body"]:
+            return {"kind": "CANARY-CROSSED", "priority_delta": 5,
+                    "why": f"B's session got a {ps} carrying A's canary {c}: A's private field is readable by B"}
+    for c in canaries.get("B") or []:
+        if c and c in base["body"]:
+            return {"kind": "CANARY-CROSSED", "priority_delta": 5,
+                    "why": f"A's session got a {bs} carrying B's canary {c}: B's private field is readable by A"}
+    if not (ok(bs) and ok(ps)) or base["body"] != probe["body"] or _TRIVIAL_BODY.match(probe["body"]):
+        return None
+    why = "B asked for A's object and got A's answer byte-for-byte"
+    if canaries:
+        # Canaries were planted and this answer carries none: it may be a public object
+        # (a catalog row reads the same for everyone). Still a lead, ranked below.
+        why += ("; no canary in it, so the object may be public by design: compare a field only "
+                "A can see, or seed one with `cbh accounts seed`")
+        return {"kind": "PRINCIPAL-SAME-ANSWER", "why": why, "priority_delta": -20}
+    return {"kind": "PRINCIPAL-SAME-ANSWER", "why": why}
+
+
+def classify(axis: str, base: dict, probe: dict, canaries: Optional[Dict[str, List[str]]] = None) -> Optional[dict]:
+    """A finding-candidate for this pair, or None. Rules are deliberately blunt.
+
+    `canaries` is {"A": [...], "B": [...]}: the markers `cbh accounts seed` planted in
+    each principal's own private fields. Only the principal-swap axis reads them."""
     bs, ps = base["status"], probe["status"]
     same_body = base["body"] == probe["body"]
     ok = lambda s: 200 <= s < 300  # noqa: E731
@@ -148,8 +209,10 @@ def classify(axis: str, base: dict, probe: dict) -> Optional[dict]:
         return {"kind": "UNEXPECTED-METHOD", "why": f"{probe.get('method','alt')} on a {base.get('method','declared')} route answered {ps}"}
     if axis == "path-version" and ok(ps) and not ok(bs):
         return {"kind": "OLD-VERSION-REACHABLE", "why": f"older API version answered {ps}; current answered {bs}"}
-    if axis in ("identity-headers", "principal-swap") and ok(ps) and not same_body and ok(bs):
+    if axis == "identity-headers" and ok(ps) and not same_body and ok(bs):
         return {"kind": "IDENTITY-CHANGED-ANSWER", "why": "injected identity/principal changed the body of an otherwise identical call"}
+    if axis == "principal-swap":
+        return classify_principal_swap(base, probe, canaries)
     if axis == "hidden-field" and ok(ps) and _keys(probe["body"]) - _keys(base["body"]):
         return {"kind": "FIELD-ACCEPTED", "why": "extra field changed the response shape: " +
                 ", ".join(sorted(_keys(probe["body"]) - _keys(base["body"]))[:5])}
@@ -198,6 +261,103 @@ SKIP_PATH = re.compile(r"(?i)camunda|sim\b|esim|utm|subscri|payment|topup|charge
 APIISH = re.compile(r"(?i)/(api|v\d+|rest|graphql)(/|$)")
 
 
+# Axes whose verdict is an AUTHORIZATION decision a policy can state. Who is asking is read
+# off the probe's own credential placeholders (diff_matrix's method-swap probe carries none,
+# so it is a guest call); the object is A's — the baseline side, `{{OBJECT_ID}}`.
+POLICY_AXES = ("auth-strip", "principal-swap", "method-swap")
+
+
+def probe_actor(spec: dict) -> str:
+    """'B', 'A' or 'guest', from the UNRESOLVED probe headers' placeholders."""
+    names = set(PLACEHOLDER.findall(" ".join(str(v) for v in (spec.get("headers") or {}).values())))
+    if names & {"TOKEN_B", "SESSION_B"}:
+        return "B"
+    if names & {"TOKEN_A", "SESSION_A", "TOKEN", "SESSION"}:
+        return "A"
+    return "guest"
+NOT_AUTHZ = ("ERROR-DISCLOSURE", "SERVER-ERROR")
+
+
+def _ok(s) -> bool:
+    return isinstance(s, int) and 200 <= s < 300
+
+
+def _json_keys(text) -> set:
+    try:
+        doc = json.loads(text) if isinstance(text, str) else None
+    except Exception:  # noqa: BLE001
+        return set()
+    return set(doc) if isinstance(doc, dict) else set()
+
+
+def judge(policy: dict, row: dict, probe_spec: dict, probe: dict, hit: Optional[dict],
+          out: dict) -> Optional[dict]:
+    """Re-judge one fired pair against the policy. Returns the anomaly to keep, or None.
+
+    deny  + probe 2xx      -> POLICY-VIOLATION, whatever the bodies look like (a principal
+                              swap that hands B A's object byte-for-byte is the bug, and
+                              the body-diff rule cannot see it)
+    deny  + probe refused  -> clean, even if the fixed rules disliked something
+    allow                  -> the fixed rules' authz guess is dropped (counted); a refusal
+                              is reported as a policy mismatch for the human to fix
+    not covered            -> the fixed rules decide, unchanged
+    Error/5xx disclosures are not authorization decisions and always survive."""
+    axis = row["axis"]
+    if hit is not None and (hit.get("kind") in NOT_AUTHZ or hit.get("kind") == "CANARY-CROSSED"):
+        return hit  # a crossed canary is proof, whatever the policy says
+    if axis == "hidden-field":
+        ro = set(policy.get("read_only_fields") or [])
+        injected = _json_keys(probe_spec.get("body")) - _json_keys(row["baseline"].get("body"))
+        if hit is not None and hit.get("kind") == "FIELD-ACCEPTED" and ro:
+            bad = sorted(injected & ro)
+            if not bad:
+                out["policy"]["dropped"].append({"op": row["operation_id"], "axis": axis,
+                                                 "kind": hit["kind"],
+                                                 "why": "injected fields are not read-only in the policy"})
+                return None
+            return dict(hit, why=hit["why"] + f"; policy marks {', '.join(bad)} read-only")
+        return hit
+    if axis not in POLICY_AXES:
+        return hit
+    actor = policy_mod.actor_for(policy, probe_actor(row["probe"]))
+    owner = policy_mod.actor_for(policy, "A").get("name")
+    verdict, rule = policy_mod.expected(policy, probe_spec["method"], row["path"], actor, owner)
+    if verdict is None:
+        out["policy"]["uncovered"] += 1
+        return hit
+    ps = probe["status"]
+    if verdict == "deny":
+        if _ok(ps) and not HTML_RE.match(probe.get("body") or ""):
+            out["policy"]["violations"] += 1
+            return {"kind": "POLICY-VIOLATION", "policy_rule": rule["id"],
+                    "class": "missing_authorization" if actor.get("anonymous") else "idor",
+                    "why": (f"policy {rule['id']} says {policy_mod.describe(actor)} may not "
+                            f"{probe_spec['method']} {rule['route']} (owner {owner}); it answered {ps}"
+                            + (f" — the fixed rule saw {hit['kind']}" if hit else
+                               " — the fixed rules saw nothing here"))}
+        if hit is not None:
+            out["policy"]["dropped"].append({"op": row["operation_id"], "axis": axis,
+                                             "kind": hit["kind"], "why": f"policy denies and the probe was refused ({ps})"})
+        return None
+    if hit is not None:
+        # A policy states WHO may call a route, not which methods the API declares. When
+        # the rule matched through `*` it never said this method exists, so an
+        # UNEXPECTED-METHOD answer is still a surface fact and survives (measured
+        # 2026-12-15: every method-swap finding vanished the moment a policy existed).
+        if (axis == "method-swap" and hit.get("kind") == "UNEXPECTED-METHOD"
+                and probe_spec["method"] not in (rule.get("methods") or [])):
+            return dict(hit, why=hit["why"] + f"; policy {rule['id']} allows "
+                        f"{policy_mod.describe(actor)} on this route but does not list "
+                        f"{probe_spec['method']} among its methods")
+        out["policy"]["dropped"].append({"op": row["operation_id"], "axis": axis, "kind": hit["kind"],
+                                         "why": f"policy {rule['id']} allows {policy_mod.describe(actor)}"})
+    if not _ok(ps) and ps not in (None,):
+        out["policy"]["mismatch"].append({"op": row["operation_id"], "axis": axis, "status": ps,
+                                          "why": f"policy {rule['id']} allows {policy_mod.describe(actor)} "
+                                                 "but the server refused: the policy or the request is wrong"})
+    return None
+
+
 def manifest_from_audit(engagement: str, memdir=None, limit: int = 60) -> dict:
     """Operations seen on the wire, each with the method it was actually sent with.
 
@@ -236,13 +396,39 @@ def manifest_from_audit(engagement: str, memdir=None, limit: int = 60) -> dict:
     return {"schema_version": "2.0", "target": engagement, "operations": list(ops.values())[:limit]}
 
 
+MAX_OBSERVATIONS = 5000
+RARE_TOP = 10
+
+
+def _observe(out: dict, row: dict, resp: dict, url: str, method: str, flagged: bool) -> None:
+    """Keep the rarity features of every probe that answered — the anomalies AND the
+    negatives — so `rare` can rank all of them, not just what `classify` flagged."""
+    if len(out["observations"]) >= MAX_OBSERVATIONS:
+        return
+    try:
+        fp = response_rank.fingerprint(resp.get("status"), resp.get("headers") or {},
+                                       resp.get("body"), resp.get("bytes"))
+    except Exception:  # noqa: BLE001 - a fingerprint must never cost the sweep
+        return
+    out["observations"].append({"fp": fp, "group": row["axis"], "axis": row["axis"],
+                                "op": row["operation_id"], "url": url, "method": method,
+                                "flagged": flagged})
+
+
 def run(manifest: dict, *, axes=None, hosts=None, limit: int = 40, dry_run: bool = False,
-        broker: Optional[RequestBroker] = None, audit_urls=None, fire_fn=None, insecure: bool = False) -> dict:
+        broker: Optional[RequestBroker] = None, audit_urls=None, fire_fn=None, insecure: bool = False,
+        canaries: Optional[Dict[str, List[str]]] = None, policy: Optional[dict] = None,
+        rare_top: int = RARE_TOP) -> dict:
+    """`policy` (engine/policy.py, loaded) turns the authz axes from guesses into checks:
+    see `judge`. Without one, behaviour is exactly the fixed rules."""
     broker = broker or RequestBroker.detect(source="sweep")
     fire_fn = fire_fn or (lambda spec: fire(broker, spec, insecure=insecure))
     pl = diff_matrix.plan(manifest, axes=axes, only_hosts=hosts, audit_urls=audit_urls)
     out = {"planned": len(pl["comparisons"]), "fired": 0, "anomalies": [], "negatives": 0,
-           "skipped": [], "needs_input": [], "errors": []}
+           "skipped": [], "needs_input": [], "errors": [], "observations": []}
+    if policy is not None:
+        out["policy"] = {"features": policy.get("features") or [], "rules": len(policy.get("rules") or []),
+                         "violations": 0, "dropped": [], "mismatch": [], "uncovered": 0}
     consecutive_fail = 0
     controls: Dict[str, dict] = {}
     for row in pl["comparisons"]:
@@ -259,6 +445,7 @@ def run(manifest: dict, *, axes=None, hosts=None, limit: int = 40, dry_run: bool
                     out["fired"] += 1
                     hit = classify_options(o["headers"].get("Allow") or o["headers"].get("allow") or "",
                                            row["baseline"]["method"])
+                    _observe(out, row, o, row["probe"]["url"], "OPTIONS", bool(hit))
                     if hit:
                         out["anomalies"].append({"op": row["operation_id"], "axis": "method-swap", "host": row["host"],
                                                  "path": row["path"], "url": row["probe"]["url"],
@@ -295,6 +482,15 @@ def run(manifest: dict, *, axes=None, hosts=None, limit: int = 40, dry_run: bool
                         {"method": "GET", "url": _control_url(probe["url"]), "headers": {}, "body": None})
                 out["fired"] += 1
                 hit = classify_unauth(p, ctl)
+                if policy is not None:
+                    hit = judge(policy, row, probe, p, hit, out)
+                    if hit is not None and hit.get("kind") == "POLICY-VIOLATION" and \
+                            classify_unauth(p, ctl) is None:
+                        # a catch-all host answers every path: the random-sibling control
+                        # still decides, policy or not
+                        out["policy"]["violations"] -= 1
+                        hit = None
+                _observe(out, row, p, probe["url"], probe["method"], bool(hit))
                 if hit:
                     out["anomalies"].append({"op": row["operation_id"], "axis": "auth-strip", "host": row["host"],
                                              "path": row["path"], "url": probe["url"], "baseline_status": "-",
@@ -331,18 +527,36 @@ def run(manifest: dict, *, axes=None, hosts=None, limit: int = 40, dry_run: bool
             continue
         out["fired"] += 1
         b["method"], p["method"] = base["method"], probe["method"]
-        hit = classify(row["axis"], b, p)
+        hit = classify(row["axis"], b, p, canaries)
+        if policy is not None:
+            hit = judge(policy, row, probe, p, hit, out)
+        _observe(out, row, p, probe["url"], probe["method"], hit is not None)
         if hit is None:
             out["negatives"] += 1
             continue
+        delta = hit.pop("priority_delta", 0)
         out["anomalies"].append({
             "op": row["operation_id"], "axis": row["axis"], "host": row["host"], "path": row["path"],
             "url": probe["url"], "baseline_status": b["status"], "probe_status": p["status"],
             "baseline_bytes": b["bytes"], "probe_bytes": p["bytes"],
-            "priority": row["priority"], **hit,
+            "priority": row["priority"] + delta, **hit,
             "next": "reproduce with bbcurl, then /validate; a sweep hit is a lead, not a finding"})
     out["anomalies"].sort(key=lambda a: -a["priority"])
+    # The anomaly list is ordered by plan priority, so 200 equal AUTH-NOT-ENFORCED rows come
+    # back in manifest order and a response nothing else resembles may not be in it at all.
+    # `rare` is the second reading order: every probe that answered, rarest first.
+    try:
+        out["rare"] = response_rank.rank(out["observations"], top=rare_top) if rare_top else []
+    except Exception:  # noqa: BLE001
+        out["rare"] = []
     return out
+
+
+LEDGER_CLASS = {"AUTH-NOT-ENFORCED": "missing_authorization", "UNEXPECTED-METHOD": "auth-bypass",
+                "OLD-VERSION-REACHABLE": "api-misconfig", "IDENTITY-CHANGED-ANSWER": "idor",
+                "CANARY-CROSSED": "idor", "PRINCIPAL-SAME-ANSWER": "idor",
+                "FIELD-ACCEPTED": "api-misconfig", "VALIDATION-BYPASS": "api-misconfig",
+                "ERROR-DISCLOSURE": "sqli", "SERVER-ERROR": "sqli", "POLICY-VIOLATION": "idor"}
 
 
 def seed_ledger(result: dict, target: str) -> int:
@@ -350,13 +564,10 @@ def seed_ledger(result: dict, target: str) -> int:
     import vectors
     ledger = vectors.load(target)
     known = {v["id"] for v in ledger["vectors"]}
-    cls = {"AUTH-NOT-ENFORCED": "missing_authorization", "UNEXPECTED-METHOD": "auth-bypass",
-           "OLD-VERSION-REACHABLE": "api-misconfig", "IDENTITY-CHANGED-ANSWER": "idor",
-           "FIELD-ACCEPTED": "api-misconfig", "VALIDATION-BYPASS": "api-misconfig",
-           "ERROR-DISCLOSURE": "sqli", "SERVER-ERROR": "sqli"}
+    cls = LEDGER_CLASS
     added = 0
     for a in result["anomalies"]:
-        c = cls.get(a["kind"], "api-misconfig")
+        c = a.get("class") or cls.get(a["kind"], "api-misconfig")
         vid = vectors.vector_id(c, a["path"])
         if vid in known:
             continue
@@ -389,6 +600,24 @@ def load_env_file(path: Path) -> List[str]:
     return names
 
 
+def load_canaries(account_a: str = "", account_b: str = "", env=None) -> Dict[str, List[str]]:
+    """Env CBH_CANARY_A/B first; then the canaries `cbh accounts seed` registered for the
+    accounts named as A and B (`--canary-a buyer1`), or for the accounts seeded with
+    `--slot A|B`. A missing engagement or registry is no canaries, never an error."""
+    out = canaries_from_env(env)
+    try:
+        import accounts
+        eng = accounts.engagement_dir("")
+        if eng is not None:
+            reg = accounts.canary_slots(eng, {"A": account_a, "B": account_b})
+            for slot, vals in reg.items():
+                out.setdefault(slot, [])
+                out[slot] += [v for v in vals if v not in out[slot]]
+    except Exception:  # noqa: BLE001 - the oracle is optional; the sweep is not
+        pass
+    return {k: v for k, v in out.items() if v}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("manifest", nargs="?", help="manifest.json, or audit:<engagement> to build it from traffic already sent")
@@ -400,6 +629,16 @@ def main(argv=None) -> int:
     ap.add_argument("--insecure", action="store_true", help="skip TLS verification (self-signed in-scope hosts)")
     ap.add_argument("--seed", metavar="TARGET", help="add anomalies to this target's vector ledger")
     ap.add_argument("--out", help="write full JSON result here")
+    ap.add_argument("--canary-a", default="", metavar="ACCOUNT",
+                    help="principal A's account in `cbh accounts`: its seeded canaries are the IDOR oracle")
+    ap.add_argument("--canary-b", default="", metavar="ACCOUNT", help="principal B's account, likewise")
+    ap.add_argument("--policy", help="policy file or dir (engine/policy.py); default: the "
+                                     "engagement's policy/ folder when it exists")
+    ap.add_argument("--no-policy", action="store_true", help="judge with the fixed rules only")
+    ap.add_argument("--allow-draft-policy", action="store_true",
+                    help="use a policy still marked draft (a guess) — results say so")
+    ap.add_argument("--rare", type=int, default=RARE_TOP,
+                    help="list the N rarest responses (all probes, flagged or not); 0 = off")
     a = ap.parse_args(argv)
     if a.manifest and a.manifest.startswith("audit:"):  # `cbh sweep audit:telco` — a leading flag breaks the CLI passthrough
         a.from_audit, a.manifest = a.manifest[6:], None
@@ -409,6 +648,7 @@ def main(argv=None) -> int:
         manifest = json.loads(Path(a.manifest).read_text())
     else:
         ap.error("give a manifest or --from-audit ENGAGEMENT")
+    proj = None
     try:
         from pacing import find_project_dir
         proj = find_project_dir()
@@ -418,9 +658,26 @@ def main(argv=None) -> int:
                 print(f"credentials loaded: {', '.join(got)}")
     except ImportError:
         pass
+    canaries = load_canaries(a.canary_a, a.canary_b)
+    if canaries:
+        print("canaries: " + ", ".join(f"{k}={len(v)}" for k, v in sorted(canaries.items())))
+    pol = None
+    if not a.no_policy:
+        src = Path(a.policy) if a.policy else (Path(proj) / "policy" if proj else None)
+        if src is not None and src.exists():
+            try:
+                pol = policy_mod.load(src, allow_draft=a.allow_draft_policy)
+            except (policy_mod.PolicyError, OSError, ValueError) as e:
+                if a.policy:
+                    print(f"sweep: policy refused — {e}", file=sys.stderr)
+                    return 2
+                print(f"sweep: engagement policy not used — {e}", file=sys.stderr)
+            if pol is not None:
+                print(f"policy: {len(pol['rules'])} rule(s) from {src}"
+                      + ("  [DRAFT — a guess, not a confirmed policy]" if pol["draft"] else ""))
     res = run(manifest, axes=[x for x in a.axes.split(",") if x] or None,
               hosts=[x for x in a.hosts.split(",") if x] or None,
-              limit=a.limit, dry_run=a.dry_run, insecure=a.insecure)
+              limit=a.limit, dry_run=a.dry_run, insecure=a.insecure, canaries=canaries, policy=pol, rare_top=a.rare)
     if a.seed and not a.dry_run:
         res["seeded"] = seed_ledger(res, a.seed)
     if a.out:
@@ -429,8 +686,19 @@ def main(argv=None) -> int:
           f"clean {res['negatives']}  skipped {len(res['skipped'])}  needs_input {len(res['needs_input'])}")
     for x in res["anomalies"]:
         print(f"  [{x['kind']}] {x['axis']} {x['url']}  {x['baseline_status']}->{x['probe_status']}  {x['why']}")
+    if res.get("rare") and len(res.get("observations") or []) >= response_rank.MIN_GROUP:
+        print(f"rarest {len(res['rare'])} of {len(res['observations'])} responses "
+              "(a reading order, not verdicts — `cbh rarity <--out file>` for more):")
+        for x in res["rare"]:
+            print(response_rank.describe(x) + ("" if x.get("flagged") else "  [not flagged by the rules]"))
     for x in res["needs_input"][:5]:
         print(f"  needs {', '.join(x['env'])} for {x['axis']} {x['op']}")
+    if res.get("policy"):
+        pp = res["policy"]
+        print(f"policy: {pp['violations']} violation(s), {len(pp['dropped'])} fixed-rule hit(s) dropped "
+              f"as allowed/refused, {len(pp['mismatch'])} mismatch(es), {pp['uncovered']} uncovered")
+        for x in pp["mismatch"][:5]:
+            print(f"  mismatch {x['op']} {x['axis']} {x['status']}: {x['why']}")
     return 0
 
 

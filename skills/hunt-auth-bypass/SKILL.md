@@ -500,3 +500,8 @@ Diff two releases of an open-source plugin or app. A REST route that gains
 `permission_callback => '__return_true'` (WordPress), or an identity decided by
 `str_starts_with(<client-supplied value>, '<role-prefix>')`, is a pre-auth candidate found with
 zero requests. Then prove it with a control identity, as in CVE-2026-89093.
+
+### JWT implementation attacks — Token Time Bomb / JWTeemo (Yang et al., NDSS 2026)
+Signal: the auth wall is a JWT/JWE library rather than a session. PBES2 `p2c` (acceptance
+only — never a large `p2c`), JSON-serialised JWS, JWE-where-JWS-expected, and why an
+unknown `alg` error is not a finding: `references/jwt-implementation-attacks.md`.

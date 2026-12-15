@@ -581,6 +581,34 @@ def _age_days(path: Path) -> int:
 UNBLOCK_SHARE = 0.5
 
 
+VARIANT_OF_RE = re.compile(r"^\*\*Variant-of:\*\*\s*`?([^`\n]+?)`?\s*$", re.M)
+VARIANT_REL_RE = re.compile(r"^\*\*Variant-relation:\*\*\s*`?([a-z-]+)`?", re.M)
+
+
+def _variant_boost(eng: Path, text: str) -> tuple[str, float, str] | None:
+    """(source, multiplier, relation) for a variant lead whose source still stands, else None."""
+    m = VARIANT_OF_RE.search(text or "")
+    if not m:
+        return None
+    src_rel = m.group(1).strip()
+    rel_m = VARIANT_REL_RE.search(text)
+    relation = rel_m.group(1) if rel_m else ""
+    try:
+        import variants  # noqa: PLC0415
+        boost = variants.RELATIONS.get(relation, 1.5)
+    except Exception:  # noqa: BLE001
+        boost = 1.5
+    src = eng / src_rel
+    if src.is_file():
+        st = src.read_text(encoding="utf-8", errors="ignore")
+        if any(b.startswith(("refuted", "killed", "dead", "withdrawn", "not a finding", "no finding",
+                             "verified negative")) for b in _banners(st)):
+            return None
+    else:
+        return None
+    return src_rel, boost, relation
+
+
 def _rank_by_what_it_unblocks(rows: list[dict], graph_rows: list[dict]) -> None:
     """Add to each row what it would unblock, and fold that into its score, in place.
 
@@ -677,6 +705,13 @@ def scan(eng: Path) -> dict:
             score = reward * (1.5 if kind == "primitives" else 1.0) * (1 + min(age, 14) / 14)
             if cls in down:
                 score *= 0.2
+            # A sibling of a CONFIRMED bug (`cbh variants`, engine/variants.py): the class is
+            # already proven on this codebase, so it outranks a cold lead of the same class.
+            # Only while the source still stands: a refuted or demoted source takes the boost
+            # back, because the inference rested on it.
+            variant = _variant_boost(eng, text)
+            if variant:
+                score *= variant[1]
             row = {"file": str(f.relative_to(eng)), "kind": kind[:-1], "class": cls,
                    "reward": reward, "age_days": age, "needs": slugs, "gives": give_list,
                    # The chain line's words, prose included. `needs` holds only reusable
@@ -687,6 +722,9 @@ def scan(eng: Path) -> dict:
                    "needs_text": needs_words,
                    "title": cut(title, 140),
                    "score": int(score), "class_declared": bool(decl)}
+            if variant:
+                row["variant_of"], row["variant_boost"] = variant[0], variant[1]
+                row["variant_relation"] = variant[2]
             park = _holds_back(text, eng)
             if park:
                 blocked += 1
@@ -851,8 +889,13 @@ def render(q: dict, top: int) -> str:
                    if r.get("precheck_override") else
                    f" · PRECHECK — already answered? {head}. Nothing new → "
                    f"`cbh leads close --as refuted` without firing")
+        # A sibling of a bug already proven here: the source's own oracle is the cheapest
+        # thing to re-fire, so the lane is told which finding it descends from.
+        var = (f" · VARIANT x{r['variant_boost']:.1f} of `{r['variant_of']}` "
+               f"({r['variant_relation']}) — re-fire the source's oracle here") \
+            if r.get("variant_of") else ""
         out.append(f"  {r['score']:>8}  [{r['kind']}/{r['class']} ≤{r['reward']:,}]"
-                   f"{unb}{stale}{retry}{reg}{und}{pwc}{pre}  {r['file']}")
+                   f"{unb}{var}{stale}{retry}{reg}{und}{pwc}{pre}  {r['file']}")
         # Paid precedent for THIS lane, unasked. `cbh report-intel` was named in 103 worker
         # briefs in session a0053cc0 and run zero times, because it needs a dataset path and
         # an invented query; here the query comes from the lead file itself. A hint printed
@@ -909,6 +952,17 @@ def close(path: str, verdict: str, note: str) -> int:
         text = "\n".join(lines[:1] + ["", line] + lines[1:]) + "\n"
     p.write_text(text, encoding="utf-8")
     print(f"{label}: {p}")
+    if verdict == "proven":
+        # A confirmed bug is evidence about the code, not the URL: queue its siblings
+        # (same route on /v2, the mobile API, the same parameter elsewhere) as leads that
+        # point back here. Best-effort — a propagation failure never undoes the close.
+        try:
+            import variants  # noqa: PLC0415
+            msg = variants.on_proven(p)
+            if msg:
+                print(msg)
+        except Exception:  # noqa: BLE001
+            pass
     return 0
 
 

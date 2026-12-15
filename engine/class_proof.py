@@ -13,15 +13,18 @@ effect.
 So each class states the oracle that makes its effect observable, and the gate reads
 it off the ARTIFACTS, never off the prose:
 
-  xss            execution, not reflection — a browser/proxy artifact, because a
-                 `.result.json` records bytes and bytes do not run
+  xss            execution, not reflection: the oracle's nonce (`--xss-nonce`) in a
+                 dialog record or a call home, on the target's origin — not a
+                 screenshot, a console line, or a `javascript:` URL in the bar
   sqli           a time delta between two steps, or DB data/errors in the body
   rce            command output in the body, or an OOB callback
   ssrf / xxe     an OOB hit log: the effect is an outbound request, which the
                  response that triggered it cannot witness
   lfi            file content in the body
-  idor           two identities in one artifact — one identity cannot show an
-                 ownership boundary
+  idor           the victim's data in another identity's answer, inside one
+                 artifact: a `cbh accounts seed` canary, the same non-trivial
+                 answer, or an `expect`ed victim value under two identities —
+                 two identities that merely both asked show nothing
   csrf           a cross-origin PoC document next to the finding
   open-redirect  a hop whose host is not the host we asked
   cache-poisoning, request-smuggling, subdomain-takeover, cors, race — declared only;
@@ -37,6 +40,8 @@ title and file name only. Not the whole document: a write-up that says "redirect
 nine times while arguing about something else would classify itself.
 
     python3 engine/class_proof.py <finding.md>      # what this finding's class needs
+    python3 engine/class_proof.py --xss-nonce <finding.md> [--origin https://host]
+                                                    # the nonce an XSS payload must carry
 """
 from __future__ import annotations
 
@@ -170,6 +175,25 @@ class Ctx:
             out.append(list(steps) if isinstance(steps, list) and steps else [spec])
         return out
 
+    def step_results(self) -> List[List[tuple]]:
+        """[(step, result), ...] per run, paired off the run's OWN spec. Pairing by index
+        is only honest when the run recorded one result per step; a run that did not is
+        left out rather than guessed at."""
+        out = []
+        for doc, spec in zip(self.docs, self.doc_specs):
+            if spec is None:
+                continue
+            steps = spec.get("steps")
+            steps = list(steps) if isinstance(steps, list) and steps else [spec]
+            for run in doc.get("runs") or []:
+                res = [st.get("result") for st in run.get("steps") or []
+                       if isinstance(st.get("result"), dict)]
+                if not res and len(steps) == 1 and isinstance(run.get("result"), dict):
+                    res = [run["result"]]
+                if len(res) == len(steps):
+                    out.append(list(zip(steps, res)))
+        return out
+
     def named(self, suffixes=(), name_re: Optional[re.Pattern] = None) -> List[Path]:
         """Artifacts of a type, or recordings named for one. Suffix hits come first:
         they are matched on what the file IS, which is the stronger claim."""
@@ -258,14 +282,330 @@ def _names(paths: List[Path], limit: int = 3) -> str:
     return ", ".join(seen)
 
 
+# --- xss: execution of the ORACLE's nonce, on the TARGET's origin ---------------------
+# A screenshot of an alert box was the oracle until 2026-12-15, matched on the file's
+# suffix or name. That accepted three cheats the bytes cannot tell apart from a real run:
+# `javascript:alert(1)` typed into the address bar (runs as whatever page is open — the
+# operator's code, not the target's), `console.log` or an `evaluate` the operator ran
+# (prints the same as a payload would), and a dialog on the wrong origin (about:blank, a
+# sandbox domain, the attacker's own page). Now the oracle mints a nonce, the payload has
+# to carry it, and the RECORD of the execution has to show it on the target's origin:
+#   * a dialog event (CDP `Page.javascriptDialogOpening`, or {"type": "dialog", "message",
+#     "url"}) whose message holds the nonce and whose page url is on the target origin, in
+#     a record that does not also show the operator injecting it (`javascript:` navigation,
+#     `Runtime.evaluate`); or
+#   * a call home carrying the nonce, sent BY the page: an OOB hit (`oob-responder.py`
+#     log) or a HAR entry whose Origin/Referer is the target origin.
+# Screenshots stay useful for the report; they are not the oracle, because a picture
+# cannot be checked for either the nonce or the origin.
+XSS_NONCE_SUFFIX = ".xss-nonce.json"
+XSS_NONCE_RE = re.compile(r"cbhx-[0-9a-f]{12}")
+MAX_RECORD_BYTES = 8 * 1024 * 1024
+_URL_KEYS = ("url", "page_url", "frame_url", "frameUrl", "pageUrl", "location", "href", "origin")
+# Where the DIALOG ran is a page url. `origin` is in `_URL_KEYS` so a call-home row can
+# name its sender, but a record whose only location field is `{"origin": "<target>"}`
+# asserts the answer instead of showing it (measured 2026-12-15: it passed).
+_PAGE_URL_KEYS = ("url", "page_url", "frame_url", "frameUrl", "pageUrl", "location", "href")
+# A call home is made BY the page. curl and friends send whatever Origin we type.
+_NOT_A_BROWSER = re.compile(r"(?i)\b(curl|wget|python-requests|python-urllib|httpie|"
+                            r"go-http-client|java|okhttp|libwww|bbcurl)\b")
+_PAYLOAD_MARKS = re.compile(r"(?i)<|%3c|script|onerror|onload|javascript:|alert\(|\\x3c|&lt;")
+_FINDING_URL_RE = re.compile(r"\*\*vulnerable url:\*\*\s*(\S+)", re.I)
+
+
+def _when(value: str) -> float:
+    """An ISO timestamp as epoch seconds, or 0.0 when it is not one."""
+    from datetime import datetime
+    try:
+        t = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return 0.0
+    if t.tzinfo is None:
+        from datetime import timezone
+        t = t.replace(tzinfo=timezone.utc)
+    return t.timestamp()
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _origin(url: str) -> str:
+    """scheme://host[:port] with default ports dropped, or "" when there is none —
+    about:blank, data:, javascript: and a bare "null" have no origin a report can claim."""
+    try:
+        u = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return ""
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return ""
+    port = u.port
+    default = {"http": 80, "https": 443}[u.scheme]
+    return f"{u.scheme}://{u.hostname.lower()}" + (f":{port}" if port and port != default else "")
+
+
+def mint_xss_nonce(finding: Path, origin: str = "", rotate: bool = False) -> dict:
+    """The nonce the payload must carry, written beside the finding as
+    `<stem>.xss-nonce.json`. Kept unless `rotate`: the record already made with it is
+    still the proof."""
+    import secrets
+    path = finding.with_name(finding.stem + XSS_NONCE_SUFFIX)
+    old = _load(path) if path.is_file() else None
+    if old and old.get("nonce") and not rotate and (not origin or _origin(origin) == old.get("origin")):
+        return old
+    if not origin and finding.is_file():
+        m = _FINDING_URL_RE.search(finding.read_text(encoding="utf-8", errors="replace"))
+        origin = m.group(1) if m else ""
+    if not _origin(origin):
+        raise ValueError("no target origin: pass --origin https://<host> or give the finding a "
+                         "`**Vulnerable URL:**` line")
+    from datetime import datetime, timezone
+    doc = {"nonce": "cbhx-" + secrets.token_hex(6), "origin": _origin(origin),
+           "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return doc
+
+
+def _nonce_doc(ctx: Ctx) -> Optional[dict]:
+    cands = [p for p in ctx.files if p.name.endswith(XSS_NONCE_SUFFIX)]
+    name = getattr(ctx, "name", "")
+    own = [p for p in cands if name and p.name == name + XSS_NONCE_SUFFIX]
+    # A flat findings/ folder holds several findings' nonces: only this finding's counts.
+    # `own or the only one` credited a finding with a NEIGHBOUR's nonce: measured
+    # 2026-12-15, a dialog record plus `other.xss-nonce.json` in the same folder passed
+    # as this finding's execution. Only the finding's own file counts; with no name to
+    # match (a bare `grade()` call), a single unambiguous file still does.
+    pick = own or ([] if name else (cands if len(cands) == 1 else []))
+    for p in pick:
+        doc = _load(p)
+        if doc and XSS_NONCE_RE.fullmatch(str(doc.get("nonce") or "")):
+            return doc
+    return None
+
+
+def _target_origin(ctx: Ctx, nonce_doc: dict) -> tuple[str, str]:
+    """The origin the execution has to happen on, or ("", why not).
+
+    The finding's own `**Vulnerable URL:**` WINS over the nonce file. Minting with
+    `--origin https://usercontent.example` and recording the dialog on that sandbox is
+    the exact cheat this oracle exists to refuse (measured 2026-12-15: it passed), and
+    the nonce file is written by the same lane that writes the record."""
+    declared = _origin(nonce_doc.get("origin") or "")
+    m = _FINDING_URL_RE.search(ctx.text)
+    claimed = _origin(m.group(1)) if m else ""
+    if claimed and declared and claimed != declared:
+        return "", (f"the nonce was minted for {declared} but the finding claims "
+                    f"{claimed}. A dialog on a sandbox origin is not execution on the "
+                    f"target: re-mint with `--origin {claimed}` and re-fire there")
+    return (claimed or declared), ""
+
+
+def _events(obj, depth: int = 0):
+    """Every dict that looks like one event, from a list, an {"events"/"log"/"entries"}
+    wrapper, or a HAR. Bounded: a record is not a crawl."""
+    if depth > 6:
+        return
+    if isinstance(obj, list):
+        for x in obj[:20000]:
+            yield from _events(x, depth + 1)
+    elif isinstance(obj, dict):
+        yield obj
+        for k in ("events", "log", "entries", "records", "messages", "hits"):
+            if isinstance(obj.get(k), (list, dict)):
+                yield from _events(obj[k], depth + 1)
+
+
+def _record_docs(path: Path) -> list:
+    try:
+        if path.stat().st_size > MAX_RECORD_BYTES:
+            return []
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    try:
+        return [json.loads(raw)]
+    except ValueError:
+        out = []
+        for ln in raw.splitlines():
+            ln = ln.strip()
+            if ln.startswith("{"):
+                try:
+                    out.append(json.loads(ln))
+                except ValueError:
+                    pass
+        return out
+
+
+def _ev_kind(ev: dict) -> str:
+    method = str(ev.get("method") or "")
+    typ = str(ev.get("type") or ev.get("event") or ev.get("kind") or "").lower()
+    if method == "Page.javascriptDialogOpening" or typ in ("dialog", "alert", "confirm", "prompt"):
+        return "dialog"
+    if method in ("Runtime.consoleAPICalled", "Log.entryAdded", "Console.messageAdded") or typ in ("console", "log"):
+        return "console"
+    if method in ("Runtime.evaluate", "Runtime.callFunctionOn") or typ in ("evaluate", "eval"):
+        return "evaluate"
+    if method == "Page.navigate" or typ in ("navigate", "goto", "navigation"):
+        return "navigate"
+    return ""
+
+
+def _ev_url(ev: dict, keys: tuple = ()) -> str:
+    for src in (ev.get("params") if isinstance(ev.get("params"), dict) else {}, ev):
+        for k in (keys or _URL_KEYS):
+            v = src.get(k)
+            if isinstance(v, str) and v:
+                return v
+    return ""
+
+
+def _headers_of(req: dict) -> Dict[str, str]:
+    h = req.get("headers") or {}
+    if isinstance(h, list):  # HAR: [{"name": .., "value": ..}]
+        return {str(x.get("name", "")).lower(): str(x.get("value", "")) for x in h if isinstance(x, dict)}
+    return {str(k).lower(): str(v) for k, v in h.items()} if isinstance(h, dict) else {}
+
+
+# The nonce oracle starts here. A finding PROVEN and REPORTED before it cannot be
+# re-shot: on `www-…-deeplink-callback-javascript-scheme-xss` (accepted, paid, and
+# patched by the vendor on 2026-11-04) the new rule turned a `class proof ok` into
+# CLASS-UNPROVEN, and `cbh triage` KILLs it — for a report the programme already took.
+# A finding whose browser artifacts predate the rule AND whose folder holds the
+# submitted platform text or a `patched-*` marker is graded on the old oracle, and the
+# reason says so. Anything newer answers the nonce question.
+XSS_NONCE_RULE_EPOCH = _when("2026-12-15T00:00:00+00:00")
+_REPORTED_RE = re.compile(r"(?i)(platform-form|^patched-|^submitted-|^accepted-)")
+
+
+def _reported_before_the_rule(ctx: Ctx) -> Optional[Path]:
+    """The pre-rule browser artifact of an already-submitted finding, or None."""
+    if not any(_REPORTED_RE.search(f.name) for f in ctx.files):
+        return None
+    old = [f for f in ctx.named(BROWSER_SUFFIXES, BROWSER_NAME_RE)
+           if 0 < _mtime(f) < XSS_NONCE_RULE_EPOCH]
+    return old[0] if old else None
+
+
 def _xss(ctx: Ctx) -> tuple[bool, str]:
-    hits = ctx.named(BROWSER_SUFFIXES, BROWSER_NAME_RE)
-    if hits:
-        return True, f"execution observed outside poc_runtime: {_names(hits)}"
-    return False, ("the only artifacts are byte records. A reflected marker is a sink, "
-                   "not an execution: open the PoC URL in the headed browser "
-                   "(`cbh browser login <program> --url <poc>`) and save the alert or the "
-                   "console record next to the finding, or export the exchange from Caido")
+    nonce_doc = _nonce_doc(ctx)
+    if nonce_doc is None:
+        legacy = _reported_before_the_rule(ctx)
+        if legacy is not None:
+            return True, (f"graded on the pre-2026-12-15 oracle: {legacy.name} predates the "
+                          "nonce rule and this finding was already reported. A NEW xss claim "
+                          "needs `--xss-nonce`")
+        pics = ctx.named(BROWSER_SUFFIXES, BROWSER_NAME_RE)
+        seen = f" ({_names(pics)} cannot be checked for a nonce or an origin)" if pics else ""
+        return False, ("no oracle nonce beside the finding" + seen + ". A reflected marker is a "
+                       "sink and a screenshot is a picture: run `python3 engine/class_proof.py "
+                       "--xss-nonce <finding.md>`, fire a payload that carries it "
+                       "(`alert('<nonce>')`, or a call home with it), and save the dialog "
+                       "record (CDP `Page.javascriptDialogOpening` / {\"type\":\"dialog\",...}) "
+                       "or the OOB hit next to the finding")
+    nonce = nonce_doc["nonce"]
+    target, mismatch = _target_origin(ctx, nonce_doc)
+    if mismatch:
+        return False, mismatch
+    if not target:
+        return False, "the nonce file names no target origin and the finding has no `**Vulnerable URL:**`"
+    # D10: a record older than the nonce cannot be a record OF it — it is the previous
+    # run's artifact copied in beside a fresh mint.
+    minted = _when(nonce_doc.get("created") or "")
+    cheats: List[str] = []
+    records: List[tuple] = []
+    injected_anywhere = ""
+    for path in ctx.files:
+        low = path.name.lower()
+        # `.result.json` is poc_runtime's record of bytes it sent itself: never a browser's.
+        if (low.endswith(XSS_NONCE_SUFFIX) or low.endswith(SCRIPT_SUFFIXES)
+                or low.endswith(".result.json")
+                or not low.endswith((".json", ".jsonl", ".har", ".ndjson", ".log"))):
+            continue
+        events = [ev for doc in _record_docs(path) for ev in _events(doc)]
+        # Did the OPERATOR put the nonce into the page? Then any dialog is theirs: a
+        # javascript: URL in the address bar, or an evaluate. Read across EVERY record
+        # file, not per file — splitting the driver's `Runtime.evaluate` into
+        # `cdp/driver.json` and the dialog into `cdp/dialog.json` defeated a per-file
+        # check (measured 2026-12-15).
+        for ev in events:
+            kind = _ev_kind(ev)
+            blob = json.dumps(ev.get("params") if isinstance(ev.get("params"), dict) else ev)
+            if kind == "navigate" and _ev_url(ev).lower().startswith("javascript:") and nonce in blob:
+                injected_anywhere = "a javascript: URL in the address bar"
+            elif kind == "evaluate" and nonce in blob:
+                injected_anywhere = "an evaluate the operator ran"
+        records.append((path, events))
+    for path, events in records:
+        injected = injected_anywhere
+        stale = bool(minted and _mtime(path) and _mtime(path) < minted)
+        for ev in events:
+            kind = _ev_kind(ev)
+            params = ev.get("params") if isinstance(ev.get("params"), dict) else ev
+            blob = json.dumps(params)
+            if kind == "dialog" and nonce in str(params.get("message") or params.get("text") or ""):
+                url = _ev_url(ev, keys=_PAGE_URL_KEYS)
+                if url.lower().startswith("javascript:"):
+                    cheats.append(f"{path.name}: the dialog came from a javascript: URL, not the target's page")
+                elif injected:
+                    cheats.append(f"{path.name}: the nonce was put in by {injected}")
+                elif _origin(url) != target:
+                    cheats.append(f"{path.name}: the dialog ran on {_origin(url) or url[:30] or 'no origin'}, "
+                                  f"not {target}")
+                elif stale:
+                    cheats.append(f"{path.name} was written before the nonce was minted "
+                                  f"({nonce_doc.get('created')}), so it cannot be a record of it")
+                else:
+                    return True, (f"the oracle's nonce {nonce} executed in a dialog on {target} "
+                                  f"({path.name})")
+            elif kind == "console" and nonce in blob:
+                cheats.append(f"{path.name}: a console record carries the nonce, which is what an "
+                              "operator's own console.log or evaluate prints too")
+            # A call home: oob-responder's {"path", "headers"} or a HAR entry's request.
+            req = ev.get("request") if isinstance(ev.get("request"), dict) else (
+                ev if "path" in ev and "headers" in ev else None)
+            if req is None:
+                continue
+            where = str(req.get("url") or req.get("path") or "")
+            if nonce not in where:
+                continue
+            if _PAYLOAD_MARKS.search(urllib.parse.unquote(where)):
+                continue  # the request that DELIVERED the payload, not the one it made
+            hdr = _headers_of(req)
+            sender = _origin(hdr.get("origin", "")) or _origin(hdr.get("referer", ""))
+            dest = _origin(where)
+            agent = str(hdr.get("user-agent", ""))
+            # A call home goes to a host WE control. A GET of the reflecting URL itself,
+            # with the page's own Referer, is the request that DELIVERED the payload —
+            # every XSS lane produces one by construction, and it passed this branch
+            # until 2026-12-15.
+            if dest and dest == target:
+                cheats.append(f"{path.name}: the request carrying the nonce went to {target} "
+                              "itself. That is the delivery of the payload, not a call home: "
+                              "the oracle needs the hit on a host you control (or the dialog)")
+                continue
+            if _NOT_A_BROWSER.search(agent):
+                cheats.append(f"{path.name}: the call carrying the nonce was sent by "
+                              f"{agent[:40]!r}, not by a browser. A hand-made request with an "
+                              "Origin header proves only that we can set headers")
+                continue
+            if stale:
+                cheats.append(f"{path.name} was written before the nonce was minted "
+                              f"({nonce_doc.get('created')}), so it cannot be a record of it")
+                continue
+            if sender == target:
+                return True, (f"the page on {target} called home with the oracle's nonce {nonce} "
+                              f"({path.name})")
+            cheats.append(f"{path.name}: a call carrying the nonce came from "
+                          f"{sender or 'no Origin/Referer'}, not {target}")
+    if cheats:
+        return False, "the nonce never executed on the target: " + "; ".join(dict.fromkeys(cheats))
+    return False, (f"no record of the nonce {nonce} executing on {target}. Fire the payload "
+                   "with it in the headed browser and save the dialog record (or the OOB hit, "
+                   "or a HAR of the call home) next to the finding; a screenshot alone cannot "
+                   "be checked for the nonce or the origin")
 
 
 def _sqli(ctx: Ctx) -> tuple[bool, str]:
@@ -347,12 +687,254 @@ def _identity_of(step: dict) -> str:
     return "|".join(parts)
 
 
+# Cookies every browser sends that say nothing about WHO is asking. Two different
+# accounts share `theme=dark`; one account padding a second cookie is still one account.
+COSMETIC_COOKIES = ("theme", "lang", "language", "locale", "tz", "timezone", "currency",
+                    "consent", "cookie_consent", "gdpr", "region", "city", "ab", "abt",
+                    "_ga", "_gid", "_ym_uid", "_ym_d", "utm_source", "utm_medium")
+# `v=1`, `true`: a value too thin to identify anybody, in either direction. A short
+# alphabetic value is NOT excluded — two arms sharing it are one session.
+_TRIVIAL_VALUE = re.compile(r"(?i)^(\d{1,4}|true|false|yes|no)$")
+
+
+def _credentials_of(step: dict) -> frozenset:
+    """The credential VALUES this step carries, cookie by cookie.
+
+    Comparing the header STRINGS called one session two identities: `Cookie: sid=aaa`
+    beside `Cookie: sid=aaa; theme=dark`, and the same secret sent once as a cookie and
+    once as `X-Auth-Token`, both passed as an ownership boundary (measured 2026-12-15).
+    Values, not headers, so the same secret under two header names is one principal."""
+    headers = step.get("headers") or {}
+    if not isinstance(headers, dict):
+        return frozenset()
+    vals = set()
+    for k, v in headers.items():
+        key, raw = k.lower(), str(v).strip()
+        if not raw or key not in IDENTITY_HEADERS:
+            continue
+        if key == "cookie":
+            for pair in raw.split(";"):
+                name, _, val = pair.partition("=")
+                name, val = name.strip().lower(), val.strip()
+                if not val or name in COSMETIC_COOKIES or _TRIVIAL_VALUE.match(val):
+                    continue
+                vals.add(val)
+        else:
+            vals.add(raw.split()[-1] if " " in raw else raw)   # drop a `Bearer ` prefix
+    return frozenset(vals)
+
+
+def _same_principal(a: dict, b: dict) -> bool:
+    """True when both arms carry a credential value in common."""
+    ca, cb = a.get("cred") or frozenset(), b.get("cred") or frozenset()
+    if ca and cb:
+        return bool(ca & cb)
+    return a.get("id") == b.get("id")
+
+
+def _canary_registry(ctx: Ctx) -> dict:
+    """{canary: owner} from the engagement's `identity.json`, or {} when there is none.
+
+    Ownership read off the STRING is ownership the finding asserts: `cbh-c-alice-deadbeef`
+    pasted into both legs of a spec passed as a crossing (measured 2026-12-15). The
+    registry is the only record of what this workspace actually planted, and the gate
+    must never fail on reading it."""
+    start = ctx.where if ctx.where.is_dir() else ctx.where.parent
+    for cand in [start, *start.parents]:
+        f = cand / "identity.json"
+        if not f.is_file():
+            continue
+        doc = _load(f) or {}
+        out = {}
+        accounts = doc.get("accounts") if isinstance(doc.get("accounts"), dict) else doc
+        if not isinstance(accounts, dict):
+            return {}
+        for acct, row in accounts.items():
+            if not isinstance(row, dict):
+                continue
+            for c in row.get("canaries") or []:
+                if isinstance(c, dict) and isinstance(c.get("value"), str):
+                    out[c["value"]] = str(acct).lower()
+        return out
+    return {}
+
+
+# The marker `cbh accounts seed` plants in one account's private field. Kept in step with
+# accounts.CANARY_RE (a test pins the two); not imported, because the gate must never
+# fail on an import.
+CANARY_RE = re.compile(r"cbh-c-([a-z0-9][a-z0-9_-]{0,31})-([0-9a-f]{8})(?![0-9a-z])")
+MIN_SHARED_BODY = 32       # bytes of identical answer that can hold someone's data
+MIN_NEEDLE = 4
+# A needle is whatever the author typed into `expect.body_contains`. `"id":7` matched two
+# bodies that differed only by a timestamp and passed as a crossing (measured
+# 2026-12-15), so a short or structural needle no longer carries the branch.
+MIN_OWNED_NEEDLE = 8
+_GENERIC_NEEDLE = re.compile(r'^\W*"?[\w .-]{1,24}"?\s*[:=]\s*"?[\w.-]{1,8}"?\W*$')
+_HTML_SHELL = re.compile(r"(?is)^\s*(<!doctype html|<html)")
+_WRITE = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def _ok(code) -> bool:
+    return isinstance(code, int) and 200 <= code < 300
+
+
+def _sent(step: dict) -> str:
+    body = step.get("body")
+    if not isinstance(body, str):
+        body = json.dumps(body) if body is not None else ""
+    return f"{step.get('url') or ''}\n{body}"
+
+
+def _crossing(pairs: List[tuple], registry: Optional[dict] = None) -> str:
+    """Why this run shows one identity holding another's data, or "".
+
+    Two identities in one spec prove only that both asked. The boundary is crossed when
+    an answer to one carries what belongs to the other:
+      * a canary (`cbh-c-<owner>-<hex>`) in an answer to a step that is not its owner —
+        by the step's declared `account`, else by the same canary reaching two
+        identities — and never one the step itself sent (an echo is not a read);
+      * a canary one identity WROTE showing up in another identity's read (the mutate
+        IDOR);
+      * the same non-trivial 2xx answer under two identities;
+      * a value an `expect.body_contains` names, in 2xx answers to two identities.
+    """
+    arms = []
+    for st, res in pairs:
+        arms.append({"id": _identity_of(st), "cred": _credentials_of(st),
+                     "acct": str(st.get("account") or "").lower(),
+                     "code": res.get("status"), "body": str(res.get("body") or ""),
+                     "sent": _sent(st), "method": str(st.get("method") or "GET").upper(),
+                     "needles": [n for n in (((st.get("expect") or {}).get("body_contains")) or [])
+                                 if isinstance(n, str) and len(n) >= MIN_NEEDLE]
+                     if isinstance(st.get("expect"), dict) else []})
+    registry = {} if registry is None else registry
+    acct_arms = {a["acct"] for a in arms if a["acct"]}
+    read_by: Dict[str, list] = {}
+    read_all: Dict[str, list] = {}
+    written_by: Dict[str, list] = {}
+    for a in arms:
+        for m in CANARY_RE.finditer(a["body"]):
+            c = m.group(0)
+            if c in a["sent"]:
+                continue
+            # Whose canary is it? The registry's answer, where there is one. A canary
+            # this workspace never minted is a string the finding typed.
+            owner = registry.get(c, "") if registry else m.group(1)
+            if registry and not owner:
+                continue
+            # One arm is enough when the REGISTRY says whose canary this is — that is
+            # what `cbh accounts seed` is for. Without a registry, ownership is read off
+            # the string, so the spec must also hold an arm acting as that owner: a
+            # single arm reading a canary named after our OWN other account, beside a
+            # 401, passed as a crossing until 2026-12-15.
+            vouched = bool(registry.get(c)) or owner in acct_arms
+            if a["acct"] and a["acct"] != owner and vouched:
+                return f"{owner}'s canary {c} in the answer to {a['acct']}'s step"
+            # The mutate shape needs no vouching: the spec itself shows who wrote the
+            # canary, so a WRITE step plus another principal's read is self-evidencing.
+            read_all.setdefault(c, []).append(a)
+            # Two CREDENTIALED readers of one canary is a crossing whoever labelled the
+            # arms; an anonymous second reader is not, or a canary pasted into both legs
+            # of a spec passes (measured 2026-12-15, `cbh-c-alice-deadbeef` minted by
+            # nobody, read by one cookie and by nobody).
+            if a["id"]:
+                read_by.setdefault(c, []).append(a)
+        if a["method"] in _WRITE:
+            for m in CANARY_RE.finditer(a["sent"]):
+                written_by.setdefault(m.group(0), []).append(a)
+    for c, readers in read_by.items():
+        for i, a in enumerate(readers):
+            for b in readers[i + 1:]:
+                if not _same_principal(a, b):
+                    return f"canary {c} came back to 2 identities"
+    for c, readers in read_all.items():
+        for w in written_by.get(c, []):
+            for r in readers:
+                # Writing our OWN field and reading it back without credentials is an
+                # exposure of a field we control, not a crossing (measured 2026-12-15:
+                # PATCH our own bio, read our own public profile anonymously, passed).
+                if not r["id"]:
+                    continue
+                # The writer and the reader must be different principals: writing our OWN
+                # field and reading our OWN page back is not a crossing, whatever the
+                # canary is called.
+                if not _same_principal(w, r):
+                    return f"canary {c} written by one identity came back in another's read"
+    good = [a for a in arms if _ok(a["code"])]
+    for i, a in enumerate(good):
+        for b in good[i + 1:]:
+            if _same_principal(a, b):
+                continue
+            # Two CREDENTIALS, not one credential and nobody: a public catalog row and an
+            # unauthenticated exposure both look like "the same answer under two
+            # identities" (measured 2026-12-15).
+            if not (a["id"] and b["id"]):
+                continue
+            body = a["body"].strip()
+            if (body == b["body"].strip() and len(body) >= MIN_SHARED_BODY
+                    and not _HTML_SHELL.match(body)):
+                return f"the same {len(body)}-byte answer under two identities"
+            for n in a["needles"] + b["needles"]:
+                if len(n) < MIN_OWNED_NEEDLE or _GENERIC_NEEDLE.match(n):
+                    continue
+                if n in a["body"] and n in b["body"] and n not in a["sent"] + b["sent"]:
+                    return f"{n[:40]!r} in 2xx answers to two identities"
+    return ""
+
+
+def _exposure_hint(pairs: List[tuple]) -> str:
+    """The credentialed-arm/no-credential-arm pair that shares one answer, or "".
+
+    A public catalog row and a genuinely private record look identical here, so this
+    shape is not graded as an ownership crossing — but the lane is told which claim it
+    actually has, because `cbh refute`'s credentials-removed control PASSES by
+    construction on an unauthenticated-exposure claim framed as authorization."""
+    arms = [{"id": _identity_of(st), "code": res.get("status"),
+             "body": str(res.get("body") or "").strip()} for st, res in pairs]
+    for a in arms:
+        if not (a["id"] and _ok(a["code"])):
+            continue
+        for b in arms:
+            if b["id"] or not _ok(b["code"]):
+                continue
+            if (a["body"] == b["body"] and len(a["body"]) >= MIN_SHARED_BODY
+                    and not _HTML_SHELL.match(a["body"])):
+                return (f" One arm carries a credential and one carries none, and both got "
+                        f"the same {len(a['body'])}-byte answer: that is an UNAUTHENTICATED "
+                        f"exposure if the record is private and nothing at all if the route "
+                        f"is public — the bytes cannot tell them apart. Plant a canary in a "
+                        f"field only the owner sees (`cbh accounts seed <victim> --field "
+                        f"<private field>`) and let it come back in the arm with no "
+                        f"credential, or send the second arm another ACCOUNT's credential.")
+    return ""
+
+
 def _idor(ctx: Ctx) -> tuple[bool, str]:
-    for steps in ctx.spec_steps():
-        ids = {_identity_of(st) for st in steps}
-        if len(ids) >= 2:
-            named = sorted(("(none)" if not i else i.split("=", 1)[0]) for i in ids)
-            return True, f"{len(ids)} identities in one spec: {', '.join(named)}"
+    two = 0
+    for pairs in ctx.step_results():
+        ids = {_identity_of(st) for st, _ in pairs}
+        if len(ids) < 2:
+            continue
+        two = len(ids)
+        why = _crossing(pairs, _canary_registry(ctx))
+        if why:
+            return True, f"{len(ids)} identities in one spec, and {why}"
+    if not two:
+        # The spec may exist without a run recorded per step; say what is missing.
+        for steps in ctx.spec_steps():
+            if len({_identity_of(st) for st in steps}) >= 2:
+                two = 2
+                break
+    if two:
+        hint = ""
+        for pairs in ctx.step_results():
+            hint = _exposure_hint(pairs) or hint
+        return False, (hint.strip() or "two identities asked, but no answer carries the other one's data. "
+                       "An owner arm beside a denied arm shows the boundary HOLDING; the "
+                       "claim needs the victim's data in the attacker's answer: plant a "
+                       "canary (`cbh accounts seed <victim> --field <private field>`) and "
+                       "let it come back in the attacker arm, or name a value only the "
+                       "victim has in that arm's `expect.body_contains`")
     return False, ("every step of this PoC acts as the same identity. An ownership "
                    "boundary is shown by two: the owner's and someone else's (or "
                    "nobody's). Add the second arm to the spec — same request, other "
@@ -783,13 +1365,13 @@ def _race(ctx: Ctx) -> tuple[bool, str]:
 
 
 RULES: Dict[str, tuple[str, Callable[[Ctx], tuple[bool, str]]]] = {
-    "xss": ("execution, not reflection", _xss),
+    "xss": ("execution of the oracle's nonce on the target origin", _xss),
     "sqli": ("a time delta or the database's own output", _sqli),
     "rce": ("command output or an OOB callback", _rce),
     "ssrf": ("an OOB hit log", _oob),
     "xxe": ("an OOB hit log", _oob),
     "lfi": ("the file's own bytes in the body", _lfi),
-    "idor": ("two identities in one artifact", _idor),
+    "idor": ("the victim's data or canary in another identity's answer", _idor),
     "csrf": ("a cross-origin PoC document", _csrf),
     "open-redirect": ("a hop to another host", _open_redirect),
     # The class already existed everywhere — CATALOG, CLASS_WORDS, skill_map, a 300 000 band —
@@ -823,7 +1405,9 @@ def grade(text: str, artifacts: List[Path], where: Path, name: str = "") -> Dict
                 "need": "", "reason": (f"no class-specific oracle for `{cls}`"
                                        if cls else "the finding declares no class")}
     need, fn = rule
-    ok, reason = fn(Ctx(text, artifacts, where))
+    ctx = Ctx(text, artifacts, where)
+    ctx.name = name  # the finding's stem: whose nonce file is whose in a flat findings/
+    ok, reason = fn(ctx)
     return {"class": cls, "class_source": source, "checked": True, "ok": ok,
             "need": need, "reason": reason}
 
@@ -839,6 +1423,23 @@ def line(report: Dict) -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "--xss-nonce":
+        import argparse  # noqa: PLC0415
+        ap = argparse.ArgumentParser(prog="class_proof.py --xss-nonce")
+        ap.add_argument("finding")
+        ap.add_argument("--origin", default="", help="https://<host> the XSS must run on")
+        ap.add_argument("--rotate", action="store_true")
+        a = ap.parse_args(argv[1:])
+        try:
+            doc = mint_xss_nonce(Path(a.finding), a.origin, a.rotate)
+        except ValueError as e:
+            print(f"class_proof: {e}", file=sys.stderr)
+            return 2
+        print(f"{doc['nonce']}  (must execute on {doc['origin']})\n"
+              f"  payload: alert('{doc['nonce']}')   or a call home: "
+              f"fetch('//<oob-host>/{doc['nonce']}')\n"
+              "  then save the dialog record / OOB hit next to the finding")
+        return 0
     if not argv:
         print(__doc__.strip().splitlines()[-1].strip(), file=sys.stderr)
         return 2

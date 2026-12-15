@@ -26,6 +26,10 @@ folder is 0700, files 0600, and the whole of Targets/ is git-ignored.
     cbh accounts export <name>       # re-derive cookies.txt + localstorage.json
     cbh accounts use <name>          # the account the Playwright MCP lane opens
     cbh accounts paths <name>        # the files a brief hands a worker
+    cbh accounts seed <name> [--slot A|B] [--field bio] [--put URL] [--verify URL]
+                                     # this account's canary `cbh-c-<name>-<hex>`: put it in
+                                     # a private field; `cbh sweep --canary-a/-b` and
+                                     # class_proof's idor rule read it as the IDOR oracle
 
 A login on an existing profile reuses it: if the session is still alive the session
 cookie is already there, the window closes at once and the state is refreshed.
@@ -397,6 +401,174 @@ def login(eng: Path, name: str, url: str = "", cookie: str = "", role: str = "",
     return rc
 
 
+# --- canaries ----------------------------------------------------------------------
+# A canary is a marker only ONE account owns: `cbh-c-<account>-<8 hex>`, planted by the
+# operator (or `seed --put`) into a private field of that account — bio, address line 2,
+# a note title. Then the authz oracle stops being "did the body change" and becomes
+# "account X's canary is in a response to account Y's session", which an owner-scoped
+# endpoint can never produce and a public object never carries. The registry is the
+# `canaries` list on the account's identity.json row; the value is not a secret.
+CANARY_RE = re.compile(r"cbh-c-([a-z0-9][a-z0-9_-]{0,31})-([0-9a-f]{8})(?![0-9a-z])")
+WRITE_METHODS = ("PATCH", "PUT", "POST")
+
+
+def mint_canary(name: str) -> str:
+    import secrets
+    return f"cbh-c-{check_name(name)}-{secrets.token_hex(4)}"
+
+
+def canaries(eng: Path, name: str = "") -> dict:
+    """{account: [canary values, newest first]} — or one account's list under its name."""
+    out = {}
+    for acct, row in registry(eng).items():
+        if name and acct != name:
+            continue
+        vals = [c.get("value") for c in row.get("canaries") or [] if isinstance(c, dict)]
+        vals = [v for v in vals if isinstance(v, str) and CANARY_RE.fullmatch(v)]
+        if vals:
+            out[acct] = list(reversed(vals))
+    return out
+
+
+def canary_slots(eng: Path, names: dict | None = None) -> dict:
+    """{"A": [...], "B": [...]} for sweep's principal-swap axis. An explicit
+    {"A": "buyer1"} wins; otherwise the slot an account was seeded for (`--slot A`)."""
+    names = {k: v for k, v in (names or {}).items() if v}
+    reg = registry(eng)
+    by_acct = canaries(eng)
+    out: dict = {}
+    for slot in ("A", "B"):
+        accts = [check_name(names[slot])] if slot in names else [
+            a for a, row in sorted(reg.items()) if str(row.get("slot") or "").upper() == slot]
+        vals = [v for a in accts for v in by_acct.get(a, [])]
+        if vals:
+            out[slot] = vals
+    return out
+
+
+def owner_of(canary: str) -> str:
+    m = CANARY_RE.fullmatch(canary or "")
+    return m.group(1) if m else ""
+
+
+def seed(eng: Path, name: str, slot: str = "", field: str = "", rotate: bool = False) -> str:
+    """The account's canary, minted on first use and kept until `rotate`. Old values stay
+    in the registry: a canary already copied into a response elsewhere is still evidence."""
+    name = check_name(name)
+    slot = (slot or "").strip().upper()
+    if slot and slot not in ("A", "B"):
+        raise ValueError(f"slot {slot!r}: A or B (the principal-swap sides)")
+    row = registry(eng).get(name) or {}
+    rows = [c for c in row.get("canaries") or [] if isinstance(c, dict)]
+    if rows and not rotate:
+        value = rows[-1]["value"]
+        if field and rows[-1].get("field") != field:
+            rows[-1]["field"] = field
+    else:
+        value = mint_canary(name)
+        rows.append({"value": value, "field": field, "created": _now(), "placed": False})
+    upsert(eng, name, canaries=rows, slot=slot or None)
+    return value
+
+
+def mark_placed(eng: Path, name: str, value: str, how: str) -> None:
+    row = registry(eng).get(check_name(name)) or {}
+    rows = [c for c in row.get("canaries") or [] if isinstance(c, dict)]
+    for c in rows:
+        if c.get("value") == value:
+            c["placed"] = how
+            c["placed_at"] = _now()
+    upsert(eng, name, canaries=rows)
+
+
+def _jar_cookie_header(eng: Path, name: str, host: str) -> str:
+    """Cookie header for `host` from the account's curl jar (`export` writes it)."""
+    jar = paths(eng, name)["cookies"]
+    if not jar.is_file():
+        return ""
+    pairs = []
+    for line in jar.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("#HttpOnly_"):
+            line = line[len("#HttpOnly_"):]
+        elif not line.strip() or line.startswith("#"):
+            continue
+        f = line.split("\t")
+        if len(f) < 7:
+            continue
+        dom = f[0].lstrip(".").lower()
+        if host == dom or host.endswith("." + dom):
+            pairs.append(f"{f[5]}={f[6]}")
+    return "; ".join(pairs)
+
+
+def _headers_for(eng: Path, name: str, url: str, auth_env: str = "") -> dict:
+    import urllib.parse
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    headers = {}
+    cookie = _jar_cookie_header(eng, name, host)
+    if cookie:
+        headers["Cookie"] = cookie
+    if auth_env:
+        tok = os.environ.get(auth_env if auth_env.startswith("CBH_") else "CBH_" + auth_env)
+        if not tok:
+            raise ValueError(f"{auth_env}: not set in the environment")
+        headers["Authorization"] = "Bearer " + tok
+    if not headers:
+        raise ValueError(f"no credentials for {name} on {host}: `cbh accounts login {name}` "
+                         "or pass --auth-env TOKEN_A")
+    return headers
+
+
+def verify(eng: Path, name: str, url: str, *, auth_env: str = "", broker=None,
+           fire_fn=None) -> dict:
+    """GET `url` as the account and record whether its canary came back (a read)."""
+    import sweep  # noqa: PLC0415
+    from request_broker import RequestBroker  # noqa: PLC0415
+    value = seed(eng, name)
+    if fire_fn is None:
+        broker = broker or RequestBroker.detect(source="accounts-seed")
+        fire_fn = lambda spec: sweep.fire(broker, spec)  # noqa: E731
+    r = fire_fn({"method": "GET", "url": url, "headers": _headers_for(eng, name, url, auth_env),
+                 "body": None})
+    out = {"canary": value, "verify_status": r["status"], "verified": value in r["body"]}
+    if out["verified"]:
+        mark_placed(eng, name, value, "verified")
+    return out
+
+
+def place(eng: Path, name: str, url: str, field: str, *, method: str = "PATCH",
+          verify_url: str = "", auth_env: str = "", broker=None, fire_fn=None) -> dict:
+    """Write the account's canary into its own `field` and read it back.
+
+    A write to OUR OWN account, and still a write: it goes through RequestBroker (scope,
+    pacing, mandatory headers, audit) and only when the engagement profile sets
+    `allow_write_probes`, never on a destructive-looking path, same gate as sweep."""
+    import urllib.parse
+    import sweep  # noqa: PLC0415
+    from request_broker import RequestBroker  # noqa: PLC0415
+    method = method.upper()
+    if method not in WRITE_METHODS:
+        raise ValueError(f"method {method}: one of {', '.join(WRITE_METHODS)}")
+    if not field:
+        raise ValueError("--field: the account's own private field to hold the canary")
+    broker = broker or RequestBroker.detect(source="accounts-seed")
+    if not broker.allow_writes:
+        raise ValueError("the engagement profile has allow_write_probes off: place the canary "
+                         "by hand in the account's settings, then `cbh accounts seed "
+                         f"{name} --verify <url>`")
+    if sweep.DESTRUCTIVE.search(urllib.parse.urlsplit(url).path):
+        raise ValueError(f"{url}: destructive-looking path, refused")
+    value = seed(eng, name, field=field)
+    headers = {"Content-Type": "application/json", **_headers_for(eng, name, url, auth_env)}
+    fire_fn = fire_fn or (lambda spec: sweep.fire(broker, spec))
+    w = fire_fn({"method": method, "url": url, "headers": headers,
+                 "body": json.dumps({field: value})})
+    out = {"canary": value, "write_status": w["status"]}
+    if verify_url:
+        out.update(verify(eng, name, verify_url, auth_env=auth_env, fire_fn=fire_fn))
+    return out
+
+
 # --- CLI ---------------------------------------------------------------------------
 def _print_list(eng: Path) -> int:
     rows = registry(eng)
@@ -448,6 +620,17 @@ def main(argv: list[str] | None = None) -> int:
     p_adopt.add_argument("--role", default="")
     p_adopt.add_argument("--user", default="")
     p_adopt.add_argument("--note", default="")
+    p_seed = sub.add_parser("seed", help="mint (or show) this account's canary for the IDOR oracle")
+    p_seed.add_argument("name")
+    p_seed.add_argument("--slot", default="", help="A or B: the principal-swap side it plays")
+    p_seed.add_argument("--field", default="", help="the private field that holds it (bio, address2, ...)")
+    p_seed.add_argument("--rotate", action="store_true", help="mint a new value (old ones stay registered)")
+    p_seed.add_argument("--put", default="", metavar="URL",
+                        help="write it there as JSON {field: canary} (needs allow_write_probes)")
+    p_seed.add_argument("--method", default="PATCH")
+    p_seed.add_argument("--verify", default="", metavar="URL", help="GET that must show it back")
+    p_seed.add_argument("--auth-env", default="", help="bearer from CBH_<NAME> instead of the cookie jar")
+    p_seed.add_argument("--list", action="store_true", help="every registered canary")
     for name in ("export", "use", "paths"):
         sp = sub.add_parser(name)
         sp.add_argument("name")
@@ -487,6 +670,29 @@ def main(argv: list[str] | None = None) -> int:
                 export(eng, a.name)
             print(f"adopted {a.name}: " + ", ".join(f"{k}={row[k]}" for k in
                   ("state", "profile", "cookies", "localstorage") if row.get(k)))
+            return 0
+        if a.cmd == "seed":
+            if a.list:
+                for acct, vals in sorted(canaries(eng).items()):
+                    slot = (registry(eng).get(acct) or {}).get("slot") or "-"
+                    print(f"{acct:<12}{slot:<3}{' '.join(vals)}")
+                return 0
+            if a.put:
+                got = place(eng, a.name, a.put, a.field, method=a.method,
+                            verify_url=a.verify, auth_env=a.auth_env)
+                if a.slot:
+                    seed(eng, a.name, slot=a.slot)
+                print(json.dumps(got))
+                return 0 if got.get("verified", True) and 200 <= got["write_status"] < 300 else 1
+            value = seed(eng, a.name, slot=a.slot, field=a.field, rotate=a.rotate)
+            if a.verify:
+                got = verify(eng, a.name, a.verify, auth_env=a.auth_env)
+                print(f"{value}  {'seen' if got['verified'] else 'NOT seen'} in {a.verify} "
+                      f"({got['verify_status']})")
+                return 0 if got["verified"] else 1
+            print(f"{value}\n  put it in {a.name}'s own {a.field or 'private field (bio, address line 2, a note)'}"
+                  f", then `cbh accounts seed {a.name} --verify <url that shows it>`;"
+                  " `cbh sweep ... --canary-a <A> --canary-b <B>` reads it as the IDOR oracle")
             return 0
         if a.cmd == "export":
             print(json.dumps(export(eng, a.name)))

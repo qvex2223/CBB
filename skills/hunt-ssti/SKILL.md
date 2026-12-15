@@ -39,6 +39,8 @@ Name/bio/description fields, email templates, invoice name, PDF generators,
 URL path parameters, search queries reflected in results, HTTP headers reflected
 ```
 
+**Before the math probes:** `cbh reflect-map <url> --param <name>` (2 GETs, RequestBroker-paced) shows where the input lands and lists `ssti_delimiters_raw` per occurrence — which of `{{ }}`, `${ }`, `<% %>`, `#{ }` come back unencoded. Send only the families whose delimiters survive; a delimiter that comes back HTML-encoded or stripped will never evaluate there. A reflection the map does not see (rendered later: email, PDF) still needs the blind probes above.
+
 ---
 
 ## Related Skills & Chains
@@ -49,3 +51,22 @@ URL path parameters, search queries reflected in results, HTTP headers reflected
 - **`hunt-file-upload`** — Office docs, SVGs, and email templates uploaded by the user are common SSTI surfaces (the server re-renders them). Chain primitive: upload a DOCX whose `word/document.xml` contains `${T(java.lang.Runtime).getRuntime().exec("id")}` to a Velocity/Freemarker-driven mail-merge → RCE.
 - **`security-arsenal`** — Reach for the engine-specific escape payload tree: Jinja2 class-walker variants (`__subclasses__()[N]` index hunting), Twig `_self.env` registerUndefinedFilterCallback, Freemarker `?new()` Execute, ERB backticks, Velocity `$class.inspect`, Smarty `{php}...{/php}`, plus the WAF-bypass variants (`{{request|attr('application')|...}}`, Unicode escapes, `{%print(...)%}`).
 - **`triage-validation`** — Apply the Pre-Severity Gate before claiming Critical RCE. A `{{7*7}} → 49` reflection inside a sandboxed engine (e.g., Twig sandbox mode, Jinja2 SandboxedEnvironment with no escape) is Medium SSTI, not Critical RCE. Prove `id`/OOB DNS callback with a unique marker before writing the report.
+
+### Error-based and boolean-error SSTI — "Successful Errors" (Korchagin, #1 in PortSwigger's Top 10 web hacking techniques of 2025)
+- **Signal:** `{{7*7}}` never renders back, but errors are visible (stack trace, framework
+  error page) or the status flips 200/500 on template syntax. Blind rendering with error
+  output is the common case on email/PDF/report templates.
+- **Error-based probe:** make the runtime put a *computed* value into its own error message —
+  the value `cbh49` appears only if `7*7` was evaluated. Shapes from the research, with the
+  command replaced by arithmetic:
+  - Jinja2: `{{ cycler.__init__.__globals__.__builtins__.getattr("", "cbh"~(7*7)) }}`
+  - Freemarker: `${ ("cbh"+(7*7))?new() }`
+  - SpEL: `"".getClass().forName('java.lang.Integer').valueOf('cbh'+(7*7))`
+  - Node: `require("cbh"+(7*7))`
+- **Boolean-error probe:** a condition that raises only when false, e.g. Jinja2/Python
+  `{{ 1/(7*7==49) }}` versus `{{ 1/(7*7==48) }}`. The research compares code, length and
+  attributes against a stable baseline and wants variance within 5%.
+- **Proof:** `cbh49` inside the error text (the research prefixes output to avoid false
+  matches), or two true/false pairs that both behave as predicted. Command output is the
+  RCE step: that belongs to hunt-rce, not here. Payloads for both modes are in SSTImap ≥ 1.3.0.
+- **Source:** github.com/vladko312/Research_Successful_Errors (report v1.1, 2026-02-22).

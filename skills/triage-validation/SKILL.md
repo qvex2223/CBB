@@ -30,21 +30,21 @@ has not fired one.
 **The class of the claim decides what counts as proof.** A PASS says the request
 flew and matched its `expect` — for several classes that is the sink, not the
 effect, and the gate returns **CLASS-UNPROVEN** until the class's own oracle is in
-the folder: XSS a browser/proxy artifact (screenshot, console record, Caido
-export — not the script that drives it), SQLi a delta between two arms of one PoC
-(>= 2000 ms and >= 3x) or the driver's own error rather than the app's 500,
-SSRF/XXE an OOB hit log, RCE command output or an OOB hit, LFI the file's bytes,
-IDOR two identities in one spec, CSRF an `.html` PoC, open-redirect a hop to
-another host, and cache-poisoning, request-smuggling, subdomain-takeover, cors and
-race the proofs in the paragraph below. Declare the class as `**Class:** idor` so the gate grades the right
-question; a class with no rule prints `not checked`, which is not a pass.
+the folder: XSS the oracle's nonce (`class_proof.py --xss-nonce`) executing on the
+target origin — a dialog record or a call home that carries it, not a screenshot alone, a console
+line, or a `javascript:` URL in the bar — SQLi a delta between two arms of one PoC (>= 2000 ms and
+>= 3x) or the driver's own error rather than the app's 500, SSRF/XXE an OOB hit log, RCE command
+output or an OOB hit, LFI the file's bytes,
+IDOR the victim's data in another identity's answer within one spec (a `cbh accounts seed`
+canary, the same non-trivial answer, or an `expect`ed victim value under two identities; an
+owner arm beside a denied arm is a boundary holding), CSRF an `.html` PoC, open-redirect a hop
+to another host, and cache-poisoning, request-smuggling, subdomain-takeover, cors and race the
+proofs below. Declare the class (`**Class:** idor`) so the gate grades the right question; a
+class with no rule prints `not checked`, which is not a pass.
 `python3 engine/class_proof.py <finding.md>` answers it on its own.
 
-**Five classes need a declaration no artifact carries** — which host we claimed, which
-connection a step went out on, whether two steps flew together: takeover wants `**Handle:**`
-+ `**Claimed-Host:**`, smuggling `**Connection:**`, race `**Invariant:**` + `**Concurrency:**`
-and a capture, cache-poisoning a buster that is not the marker, cors a page performing the
-credentialed read. The matching `hunt-*` skill carries the full rule for its class.
+**Five classes need a declaration no artifact carries** — takeover `**Handle:**` + `**Claimed-Host:**`,
+smuggling `**Connection:**`, race `**Invariant:**` + `**Concurrency:**` + a capture; cache-poisoning and cors are read off the artifacts (`references/class-declarations.md`).
 
 **Wire-level claims (redirect / session / cookie) need wire-level evidence.** A
 one-shot request cannot show a 302 to `/login` or a killed session, so those

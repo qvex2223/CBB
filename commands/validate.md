@@ -46,9 +46,13 @@ Run `cbh refute <finding>` and triage again. `--no-refute` exists for drafts onl
    matched its `expect`; for several classes that is the sink, not the effect, and
    `evidence.py` returns CLASS-UNPROVEN until the class's own oracle sits in the
    finding's folder:
-   - **xss** — a browser or proxy artifact: a screenshot, a console/CDP record, a
-     Caido/`.har` export. The script that drives the proof (`*-proof.sh`, `.mjs`) is
-     not the proof. A reflected marker is a sink; execution is what the report claims.
+   - **xss** — the oracle's nonce, executed, on the target's origin. Mint it with
+     `python3 engine/class_proof.py --xss-nonce <finding.md>`, put it in the payload,
+     and save the dialog record (CDP `Page.javascriptDialogOpening` or
+     `{"type":"dialog","message","url"}`) or the call home (`oob-responder.py` hit, HAR
+     entry with the target as Origin/Referer). A screenshot alone, a console line, an
+     `evaluate`, a `javascript:` URL in the address bar or a dialog on another origin is
+     not it; nor is the script that drives the proof. A reflected marker is a sink.
    - **sqli** — a delta between two arms of ONE spec (>= 2000 ms apart and >= 3x), or
      the driver's own error (`SQLSTATE[...]`, `syntax error at or near`). The app's
      own 500 page is not a database.
@@ -60,7 +64,10 @@ Run `cbh refute <finding>` and triage again. `--no-refute` exists for drafts onl
      timeout is not execution.
    - **lfi** — the file's own bytes. A differently-shaped 404 is a traversal oracle,
      which is a `primitives/` entry.
-   - **idor** — two identities in one spec: two credentials, or a credential and none.
+   - **idor** — two identities in one spec (two credentials, or a credential and none)
+     AND the victim's data in the other one's answer: the victim's `cbh accounts seed`
+     canary, the same non-trivial 2xx answer, or a value in `expect.body_contains` that
+     both answers carry. An owner arm beside a 403 arm shows the boundary holding.
    - **csrf** — an `.html` PoC on another origin. A curl that carries the cookie
      deliberately is not a forged cross-site request.
    - **open-redirect** — a hop whose host is not the host we asked.

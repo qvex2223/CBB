@@ -456,3 +456,32 @@ Buffer, `Date` or object argument.
 **SKIP** — `hunt-nextjs` owns the Next.js Cache Components advisories (CVE-2026-119349,
 CVE-2026-119351) and states which arm is excluded for needing concurrency.
 
+
+## Documented vendor headers and params — "Pwned as intended" (Fedotkin, PortSwigger Research, 2026-12-12)
+Features the vendor documents, honoured on requests from outside. The article shows
+caching only for the S3 case; the others are disclosure/SSRF surfaces worth logging here.
+- **Envoy `X-Envoy-*`:** honoured when Envoy treats an external request as internal.
+  Probe: `X-Envoy-Force-Trace: true` — a `Request-Id` in the response means the headers are
+  trusted. Never send the retry headers (one request became ~1,000 back-end requests) or
+  `X-Envoy-Upstream-Alt-Stat-Name` (it writes into the admin `/stats` page).
+- **Akamai `Pragma`:** any value returning `Akamai-X-True-Ttl` means debug is reachable;
+  `Pragma: akamai-x-get-extracted-values` returned `X-Akamai-Session-Info` per variable (a
+  leaked `PMUSER_JWT` gave dev access). Proof: a sensitive value in those headers.
+- **S3 `response-*`:** `response-content-type` / `response-content-disposition` override
+  headers; a proxy that signs every request made them honoured unsigned, and Varnish left
+  them out of the key, so a JS asset was cached as `text/html`. Probe: first prove your
+  buster is keyed (new buster = MISS, repeat = HIT), then add a harmless
+  `response-content-language=cbh-<nonce>` under that buster. Never on an unbusted asset.
+
+## `/cdn-cgi/image/` and `no-cache="<header>"` (Gervot & Kues, Searchlight Cyber, 2026-10-28)
+- **Signal:** Cloudflare Image Transformations answer at `/cdn-cgi/image/<opts>/<src>`
+  (`default-src 'none'` CSP) and pass the origin's `Cache-Control` through. Chromium honours
+  `Cache-Control: no-cache="Content-Security-Policy"` by dropping that header from the stored
+  copy; a reload from disk cache then runs without CSP. svg-hush wrote `xmlns` values raw.
+  Netlify Image CDN dropped CSP and Content-Type the same way.
+- **Prerequisites:** you control a source image; "Any origin" works directly, "This zone
+  only" needed a redirect gadget.
+- **Probe:** a harmless image you own via `/cdn-cgi/image/width=10/<path>`; read whether CSP
+  is set and whether your origin's `Cache-Control` comes through. No SVG uploads to shared
+  storage: that is blast radius on other users — `**Park:** availability` instead.
+- **Proof:** script running in your own Chromium after the reload. Fix status not given.

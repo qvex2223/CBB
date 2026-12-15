@@ -352,3 +352,21 @@ Any injected CSS, even with no script (a theme, a mod, user CSS, a style attribu
 the page through `:has()` selectors plus a conditional `background:url()` per guess, and
 reconstruct secrets trigram by trigram. A "CSS injection is Low" verdict ignores this. Prove it
 on your own token.
+
+### DOM Invader v3 checklist (Heyes, PortSwigger Research, 2026-12-11)
+v3 ships in Burp 2026.12.2's browser. The post gives features, not a checklist; this
+order is ours.
+1. Set the scan rate first (default 5 req/s) and decide whether to strip CSP/XFO — scans
+   load pages in hidden frames.
+2. Canary into a source; **Scan URL parameters** / **Possible flows**, with "Follow the
+   canary" `'"<>\`` to see what is encoded (watch `\'` becoming `\\'`).
+3. Read each sink's **Defences** verdict (Not blocked / Restricted / Blocked) against CSP
+   and Trusted Types.
+4. Check **request sinks** too: `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, `new URL`
+   bases — a parameter that moves the API base is as bad as `innerHTML`.
+5. postMessage: intercept messages (now incl. BroadcastChannel, MessagePort, workers,
+   service workers), review **All listeners**, then resend with **origin spoofing** to
+   see whether the listener checks `event.origin`.
+6. Gadgets: prototype pollution (scan for gadgets), DOM clobbering, HTML-attribute gadgets.
+7. **Data** tab (JSON/XML properties reaching sinks) and **Memory** tab (canaries held in JS).
+- **Proof:** a finding marked *Confirmed*, which v3 sets only from the test payload's own run.

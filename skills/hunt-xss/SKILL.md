@@ -118,6 +118,8 @@ $(location
 
    **Marker Discipline:** When choosing canary strings, they MUST be unique random alphanumeric strings (8+ chars, no English words, no protocol keywords). Bad markers: `test`, `marker`, `evil`, `attacker`, `payload`, `javascript`, `script`. Good markers: `cpmark987abc`, `x4hd2k9pq`, `__ZZ_MARKER_<random>_ZZ__`. Before claiming reflection, search the baseline (no-marker) response for the marker — if it appears naturally in the page (e.g., the word `javascript` is in every page's help-link hrefs), it's a false-positive trap and you need a different marker. This single check catches 80% of false-positive reflection reports.
 
+   **Map the context before any payload:** `cbh reflect-map <url> --param <name>` (engine/reflection_context.py) sends two GETs through RequestBroker — an alphanumeric marker, then each probe character between numbered sentinels — and prints, per occurrence, the context (html-text, rcdata, attr-dq/sq/unquoted, attr-url with `at_start`, attr-event, attr-style, js-code/string/template/comment, css, html-comment, non-html) and how each of `< > " ' ` / \ = space ( { $ - : ; * & %` came back (raw, html-entity, url-encoded, backslash, js-escape, stripped). Its `breakout` line says which characters that context needs and whether they survived. Spend payload requests only on occurrences with `breakout=YES`; an entity-encoded quote still breaks out of an `on*` handler (entities decode before the JS runs), raw `<>` inside a quoted attribute do not. A `non-html` response is not reflected XSS.
+
 4. **Test allowlisted tag combinations** — If a sanitizer is in use, probe for dangerous tag combos: `<math>+<style>`, `<svg>+<style>`, `<iframe srcdoc>`, `<style>` with expressions.
 
 5. **Hunt SVG and file upload vectors** — Upload SVG files containing `<script>` tags. Check Content-Type response header. Test if CSP applies to SVG responses separately.
@@ -302,6 +304,15 @@ CBH_PROJECT=<engagement> bbcurl -sk "https://target.com/page" | grep -i "evil.co
 
 ## Gate 0 Validation
 
+**The class gate's proof of execution** (`engine/class_proof.py`): mint the nonce first,
+`python3 engine/class_proof.py --xss-nonce <finding.md>`, and make the payload carry it
+(`alert(document.domain+' '+'<nonce>')`, or a call home `fetch('//<oob-host>/<nonce>')`).
+Fire it in the headed browser on the target page and save the dialog record (CDP
+`Page.javascriptDialogOpening`, or `{"type":"dialog","message":…,"url":<page>}`) or the
+`oob-responder.py` hit / HAR of the call home next to the finding. Not proof: a screenshot
+alone, a console line, an `evaluate` you ran, `javascript:` typed into the address bar, or
+a dialog on another origin (about:blank, a sandbox domain, your own page).
+
 Before writing the report, answer all three:
 
 1. **What can the attacker DO right now?**
@@ -412,3 +423,21 @@ bugs (parse ≠ serialize) are the same class.
 WebKit's `<animateTransform attributeName="href">` only checks that the target is animatable;
 with an unknown `type` it writes the raw `values` into `href` (`animVal`), past
 `IS_ALLOWED_URI`. Test any DOMPurify-sanitised SVG sink in Safari or WebKit, not only Chromium.
+
+### Sanitizer parser differentials across 15 libraries — "HyperText Mischief Language" (Heyes, PortSwigger Research, 2026-12-02)
+Tested: DOMPurify, sanitize-html, js-xss, rehype-sanitize, HTMLPurifier, Symfony
+html-sanitizer, OWASP java-html-sanitizer, AntiSamy, jsoup, HtmlSanitizer, Bleach, nh3,
+Ammonia, Loofah, Sanitize.
+- **Signal:** rich-text input sanitized server side by one of these, then rendered in a page
+  with its own scripts (the differentials matter where sanitizer and browser disagree).
+- **Classes:** named `img`/`form` survive and clobber DOM APIs (Symfony, AntiSamy, Loofah);
+  an `<a>` left open across `</p>` is cloned, duplicating ids; `label for=` clicks host-page
+  buttons; an oversized numeric entity wraps in the sanitizer (crashed AntiSamy) but is
+  U+FFFD in the browser; AntiSamy serialises an empty `<textarea>` self-closing and leaves
+  `---!>` comment closers; a `0x0F` entity is a slash to Safari inside `annotation-xml`
+  (Loofah HTML5, Safari only); `<template>` into a `<?marker?>` inside `<math>`/`<svg>`
+  escapes `<style>` raw text.
+- **Probe:** harmless markup of each shape in your own content; compare the sanitizer's
+  output with the DOM the browser builds from it (Elements panel), before any script.
+- **Proof:** `alert(document.domain)` in your own session, with the sanitizer output and
+  the parsed DOM side by side. The article does not say how to fingerprint the sanitizer.

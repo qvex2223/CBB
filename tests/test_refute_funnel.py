@@ -30,6 +30,13 @@ IDOR_SPEC = {"steps": [
     {"name": "other-account", "method": "GET", "url": "https://api.acme.com/users/124",
      "headers": {"Authorization": "Bearer attacker-token"}}]}
 
+# What the second arm got back. Since 2026-12-15 class_proof's idor oracle wants the
+# victim's data in the other identity's answer, not just two identities that asked: the
+# run records both arms' bodies, and the attacker's is the owner's record.
+IDOR_VICTIM = '{"id":124,"email":"user124@acme.example","name":"User 124"}'
+IDOR_STEPS = [{"result": {"status": 200, "body": IDOR_VICTIM}},
+              {"result": {"status": 200, "body": IDOR_VICTIM}}]
+
 import stop_gate  # noqa: E402
 
 SPEC = {
@@ -131,7 +138,7 @@ class EvidencePrecedence(unittest.TestCase):
         (self.project / "findings" / "idor.result.json").write_text(json.dumps({
             "spec_file": "idor.poc.json",
             "final_verdict": "PASS",
-            "runs": [{"steps": [], "result": {"final_url": "https://api.acme.com/users/124",
+            "runs": [{"steps": IDOR_STEPS, "result": {"final_url": "https://api.acme.com/users/124",
                                               "status": 200}}]}))
 
     def test_without_a_refutation_a_passing_poc_is_demonstrated(self):

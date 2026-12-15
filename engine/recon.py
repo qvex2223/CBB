@@ -32,7 +32,7 @@ try:
 
     def _raw_get(url, timeout=20, headers=None):
         try:
-            r = _SESS.get(url, timeout=timeout, allow_redirects=True, headers=headers)
+            r = _SESS.get(url, timeout=timeout, allow_redirects=False, headers=headers)
             hdrs = {k.lower(): v for k, v in r.headers.items()}
             hdrs["__cbh_status__"] = str(r.status_code)
             return r.text, r.url, hdrs
@@ -42,10 +42,16 @@ except ImportError:                          # stdlib fallback
     import gzip
     import urllib.request
 
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **kw):  # the hop is re-gated, never followed blind
+            return None
+
+    _NR_OPENER = urllib.request.build_opener(_NoRedirect)
+
     def _raw_get(url, timeout=20, headers=None):
         try:
             req = urllib.request.Request(url, headers=headers or {"User-Agent": _UA, "Accept-Encoding": "gzip"})
-            r = urllib.request.urlopen(req, timeout=timeout)
+            r = _NR_OPENER.open(req, timeout=timeout)
             data = r.read()
             if r.headers.get("Content-Encoding") == "gzip":
                 data = gzip.decompress(data)
@@ -56,25 +62,51 @@ except ImportError:                          # stdlib fallback
             return "", url, {}
 
 
-def _get(url, timeout=20, broker=None):
-    """Fetch once through the common request policy when a broker is supplied."""
+MAX_HOPS = 3
+
+
+def _get(url, timeout=20, broker=None, max_hops=MAX_HOPS):
+    """Fetch through the common request policy when a broker is supplied.
+
+    A redirect is NOT followed by the HTTP client: each hop goes back through
+    `broker.before_request`, so an off-scope `Location` is refused and every hop gets its
+    own audit row. Until 2026-12-15 the client followed the chain itself and the audit
+    named only the first URL."""
     headers = {"User-Agent": _UA, "Accept-Encoding": "gzip"}
-    started = time.time()
-    if broker is not None:
-        try:
-            headers, _ = broker.before_request(url, headers)
-        except Exception as e:
-            return "", url, {"x-cbh-blocked": str(e)}
-    body, final, response_headers = _raw_get(url, timeout=timeout, headers=headers)
-    if broker is not None:
+    seen = set()
+    for hop in range(max(1, max_hops)):
+        started = time.time()
+        if broker is not None:
+            try:
+                headers, _ = broker.before_request(url, headers)
+            except Exception as e:
+                return "", url, {"x-cbh-blocked": str(e)}
+        body, final, response_headers = _raw_get(url, timeout=timeout, headers=headers)
+        if broker is not None:
+            try:
+                status = int(response_headers.get("__cbh_status__", 0))
+                clean_headers = {k: v for k, v in response_headers.items() if k != "__cbh_status__"}
+                broker.record_response(url, "GET", status, body, clean_headers,
+                                       round((time.time() - started) * 1000, 1))
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    broker.record_failed_audit(url, "GET", exc)
+                except Exception:  # noqa: BLE001 - an old broker has no such method
+                    pass
         try:
             status = int(response_headers.get("__cbh_status__", 0))
-            clean_headers = {k: v for k, v in response_headers.items() if k != "__cbh_status__"}
-            broker.record_response(url, "GET", status, body, clean_headers,
-                                   round((time.time() - started) * 1000, 1))
-        except Exception:
-            pass
-    return body, final, response_headers
+        except ValueError:
+            status = 0
+        loc = response_headers.get("location") or ""
+        if not (300 <= status < 400 and loc) or hop == max(1, max_hops) - 1:
+            return body, final, response_headers
+        from urllib.parse import urljoin
+        nxt = urljoin(url, loc)
+        if nxt in seen:
+            return body, final, response_headers
+        seen.add(nxt)
+        url = nxt
+    return "", url, {}
 
 JS_SRC = re.compile(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', re.I)
 REL_API = re.compile(
@@ -104,7 +136,7 @@ API_HINT = re.compile(
 def _testable(item):
     u = item.get("url", "")
     return bool(API_HINT.search(urlparse(u).path)) or "?" in u or \
-        item.get("source") == "form" or bool(item.get("param"))
+        item.get("source") in ("form", "js-deep") or bool(item.get("param"))
 
 
 def _mine(text, found_rel, found_abs):
@@ -155,10 +187,13 @@ def scan_secrets(text, url):
     return out
 
 
-def spa_recon(scope, seeds=None, max_js=20, interesting_only=True, log=print, broker=None):
+def spa_recon(scope, seeds=None, max_js=20, interesting_only=True, log=print, broker=None,
+              deep_js=False, deep_js_opts=None):
     """Deterministically map the in-scope surface. Returns (surface_items, oos_hosts).
     seeds: explicit seed URLs (e.g. OSINT-discovered live hosts); defaults to scope.seeds.
-    interesting_only filters out marketing/content pages, keeping real attack surface."""
+    interesting_only filters out marketing/content pages, keeping real attack surface.
+    deep_js (opt-in) also walks lazy chunks and source maps with js_recon.py and adds its
+    call-site endpoints; each such item carries `evidence` (file, discovery path, call)."""
     found_rel, found_abs, forms, js_urls, secrets = set(), set(), [], set(), []
     seed_base = ""
     for seed in (seeds or scope.seeds):
@@ -191,6 +226,18 @@ def spa_recon(scope, seeds=None, max_js=20, interesting_only=True, log=print, br
         if js:
             _mine(js, found_rel, found_abs)
             secrets += scan_secrets(js, ju)
+    deep_items = []
+    if deep_js:
+        import js_recon
+        res = js_recon.deep_js_recon([s for s in (seeds or scope.seeds) if scope.in_scope_host(s)],
+                                     broker=broker, scope=scope, log=log, **(deep_js_opts or {}))
+        for ep in res["endpoints"]:
+            if ep["url"].startswith(("http://", "https://")):
+                deep_items.append({"url": ep["url"], "param": "", "source": "js-deep",
+                                   "method": ep.get("method") or "GET", "evidence": ep["evidence"][:3]})
+                for p in ep.get("query_params") or []:
+                    deep_items.append({"url": ep["url"], "param": p, "source": "js-deep",
+                                       "method": ep.get("method") or "GET"})
     # dedup secrets by (type, redacted)
     _seen = set()
     secrets = [s for s in secrets if not (s["type"], s["redacted"]) in _seen
@@ -210,6 +257,11 @@ def spa_recon(scope, seeds=None, max_js=20, interesting_only=True, log=print, br
             items.append({"url": au, "param": "", "source": "absolute"})
         else:
             oos.add(urlparse(au).netloc)
+    for it in deep_items:
+        if scope.in_scope_host(it["url"]):
+            items.append(it)
+        else:
+            oos.add(urlparse(it["url"]).netloc)
     for f in forms:
         if scope.in_scope_host(f["action"]):
             for p in (f["params"] or [""]):

@@ -159,3 +159,33 @@ meanings. Detection only, no weaponized desync without programme approval:
 - **Email atom splitting:** on a domain-restricted signup or verify flow, send an encoded-word
   `=?utf-8?q?attacker=40own.tld=3e?=@allowed.tld`, UUCP `!` or `%` routes, or malformed punycode
   to your own OOB domain. Read the `RCPT TO` you receive. One request fingerprints the class.
+
+### Cookie Chaos — prefix bypass via cookie-name normalisation (Fedotkin, PortSwigger Research, 2025-09-03)
+- **Signal:** a `__Host-` / `__Secure-` cookie guards a session or CSRF token, and you can
+  already set *some* cookie for the target (sibling-subdomain XSS, an insecure origin).
+- **Axis:** the browser sends a name starting with U+2000 as an ordinary, unrestricted
+  cookie; Django's `.strip()` then reads it as `__Host-name` (listed code points: 133, 160,
+  5760, 8192–8202, 8232, 8233, 8239, 8287, 12288). The article says ASP.NET also trims names,
+  and that `$Version=1` switches Tomcat/Jetty to legacy parsing (see cookie sandwich above).
+  Safari rejects multibyte whitespace but accepts U+0085 and U+00A0. On duplicates Django
+  usually keeps the last.
+- **Probe:** your own session: send `Cookie: <U+00A0>__Host-cbh=1` (raw UTF-8 bytes) and
+  check whether the server reads it under the prefixed name (a debug echo, or the app's
+  behaviour for that cookie). The article's Burp action is `CookiePrefixBypass.bambda`.
+- **Proof:** a cookie the browser treated as unprefixed is honoured server-side as the
+  prefixed one — with the cookie-setting primitive shown separately. Django declined to
+  treat it as a vulnerability, so impact (CSRF token, session fixation) carries the report.
+
+### Edge vs servlet routing — inconsistent path parsing between layers (Shah & Curry, samcurry.net, 2026-11-07)
+Find where two layers route one URL differently; this is a routing inconsistency, not
+WAF evasion.
+- **Signal:** an edge (LB/WAF) answers admin paths with its own block page, and a Java
+  servlet container (Jetty here) sits behind it. Jetty decoded `%2f`, dropped `;` path
+  parameters and resolved dot segments before choosing a servlet; the edge judged the raw path.
+- **Probe:** a harmless health route, one request per variant, paced: plain, `%2f..%2f`
+  (edge 403 in the article), `%2f..;/` (reached the app: 401 from the app's auth filter).
+  The article's IP was blocked on admin paths after repeated attempts.
+- **Proof:** the same canonical route answered by the edge for one spelling and by the
+  application for another (different status family, body and headers). Logging in with
+  default credentials is a separate step this axis does not cover: it is someone else's account
+  unless the programme's own rules hand it to us, so park it rather than trying it here.

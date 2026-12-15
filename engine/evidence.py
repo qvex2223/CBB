@@ -614,6 +614,19 @@ def main(argv: List[str] | None = None) -> int:
     vl = victim_line(rep)
     if vl:
         print(vl)
+    if rep["status"] == "DEMONSTRATED" and target.is_file():
+        # Read-only hint: a confirmed bug usually has siblings (another API version, the
+        # mobile surface, the same parameter elsewhere). Counted, never written here.
+        try:
+            import variants  # noqa: PLC0415
+            eng = variants.engagement_of(target)
+            if eng is not None:
+                res = variants.propagate(eng, target, dry_run=True)
+                if res["queued"]:
+                    print(f"variants: {len(res['queued'])} sibling(s) of this finding in the recon "
+                          f"manifests — `cbh variants {target}` queues them as leads")
+        except Exception:  # noqa: BLE001
+            pass
     return {"DEMONSTRATED": 0, "MISMATCH": 1, "NOT-PROVEN": 1,
             "WIRE-UNPROVEN": 1, "CLASS-UNPROVEN": 1,
             "NO-EVIDENCE": 2, "REFUTED": 2}[rep["status"]]

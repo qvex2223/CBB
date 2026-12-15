@@ -276,3 +276,21 @@ Before writing the report, confirm:
 - **`hunt-ntlm-info`** — IIS sites that advertise NTLM/Negotiate anonymously leak AD topology. Chain primitive: ASP.NET app behind IIS with `WWW-Authenticate: NTLM` → `hunt-ntlm-info` Type-2 challenge capture → internal forest name → cross-reference Entra tenant via `m365-entra-attack` discovery.
 - **`hunt-file-upload`** — Telerik RadAsyncUpload, Kentico, Umbraco, and DotNetNuke all have historical upload-handler RCE. Chain primitive: ASP.NET CMS fingerprinted → `hunt-file-upload` bypass matrix against the CMS upload handler → `.aspx` written into web-accessible path → request → RCE under app-pool identity.
 - **`triage-validation`** — `trace.axd`/`elmah.axd` disclosure is only Critical when it actually leaks live credentials/tokens; pure stack traces are usually Low. Chain primitive: pull every reported finding through `triage-validation` 7-Question Gate before submission — distinguish "verbose error" (informational) from "live bearer token in error log" (Critical) before writing the report (`redteam-report-template`).
+
+### NemesIIS — pre-auth RCE class in classic ASP.NET on IIS (Kues, Searchlight Cyber, 2026-12; CVE-2026-142748)
+Detection signal and patch-level confirmation only. No exploit request, no PoC replay.
+- **Class:** logic bug (no memory corruption) in ASP.NET Web Forms on .NET Framework that
+  allows runtime compilation; default configuration; one unauthenticated request. Named
+  exposed products include OWA, RD Web Access, WSUS, Citrix StoreFront. ASP.NET Core and
+  .NET 5+ are not affected.
+- **Fixed:** .NET Framework update of 2026-12-08 (3.5, 4.6.2–4.8.1), effective only after
+  a reboot; no update listed for Server 2012/2012 R2. The write-up's date is reported as
+  2026-12-08/09.
+- **Signal (black box):** classic Web Forms on IIS — `.aspx`, `__VIEWSTATE`,
+  `X-AspNet-Version` / `X-Powered-By: ASP.NET` — plus one of the named products.
+- **Not a signal:** status codes and timing. Huntress saw exploit attempts answered 500 and
+  200, and a 404 on a crafted path does not mean patched.
+- **Non-destructive confirmation:** none from outside. Exposure is a patch-level fact; with
+  an asset owner it is the installed .NET Framework update plus a reboot since. File a
+  fingerprinted host as a lead, not a finding, unless the programme accepts version-based
+  reports.

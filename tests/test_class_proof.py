@@ -115,6 +115,22 @@ class AClassWithNoRuleIsNotDowngraded(unittest.TestCase):
                       class_proof.line(class_proof.grade("# something\n", [], REPO / "tests")))
 
 
+NONCE = "cbhx-0123456789ab"
+
+
+def _xss_proof(folder: Path, sub: str = "evidence", origin: str = "https://example.test",
+               page: str = "https://example.test/search?q=x") -> None:
+    """What a real run leaves: the oracle's nonce beside the finding and the browser's
+    dialog event (CDP shape) carrying it on the target's page."""
+    (folder / "finding.xss-nonce.json").write_text(
+        json.dumps({"nonce": NONCE, "origin": origin}), encoding="utf-8")
+    (folder / sub).mkdir(exist_ok=True)
+    (folder / sub / "dialog.cdp.json").write_text(json.dumps([
+        {"method": "Page.javascriptDialogOpening",
+         "params": {"url": page, "frameId": "F1", "message": NONCE, "type": "alert",
+                    "hasBrowserHandler": False, "defaultPrompt": ""}}]), encoding="utf-8")
+
+
 class ExecutionNotReflection(unittest.TestCase):
     def test_a_byte_record_alone_does_not_prove_execution(self):
         with tempfile.TemporaryDirectory() as d:
@@ -125,7 +141,10 @@ class ExecutionNotReflection(unittest.TestCase):
             self.assertFalse(rep["ok"])
             self.assertIn("sink", rep["reason"])
 
-    def test_a_screenshot_beside_the_finding_proves_it(self):
+    def test_a_screenshot_alone_no_longer_proves_it(self):
+        # Until 2026-12-15 this fixture PASSED: a 6-byte `proof-alert.png` stub matched on
+        # its suffix. A picture cannot be checked for the oracle's nonce or the origin, so
+        # it is report material now, not the oracle (tests/test_class_proof_xss.py).
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             art = _result(d, body="<p>MARKER7731</p>")
@@ -133,18 +152,39 @@ class ExecutionNotReflection(unittest.TestCase):
             (d / "evidence" / "proof-alert.png").write_bytes(b"\x89PNG\r\n")
             f = _finding(d, "reflected marker reaches an html sink", declared="xss")
             rep = class_proof.grade(f.read_text().lower(), [art], d, f.stem)
-            self.assertTrue(rep["ok"], rep["reason"])
+            self.assertFalse(rep["ok"], rep["reason"])
             self.assertIn("proof-alert.png", rep["reason"])
+
+    def test_the_dialog_record_beside_the_finding_proves_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            art = _result(d, body="<p>MARKER7731</p>")
+            _xss_proof(d)
+            (d / "evidence" / "proof-alert.png").write_bytes(b"\x89PNG\r\n")
+            f = _finding(d, "reflected marker reaches an html sink", declared="xss")
+            rep = class_proof.grade(f.read_text().lower(), [art], d, f.stem)
+            self.assertTrue(rep["ok"], rep["reason"])
+            self.assertIn("dialog.cdp.json", rep["reason"])
 
     def test_a_subfolder_is_searched(self):
         # One folder per finding: the artifact sits in evidence/ or cdp/, not at the top.
+        # (The old fixture here was an EMPTY `cdp/console.json` — "[]" — that passed on
+        # its name.)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            art = _result(d)
+            _xss_proof(d, sub="cdp")
+            f = _finding(d, "a marker reaches an html sink", declared="xss")
+            self.assertTrue(class_proof.grade(f.read_text().lower(), [art], d, f.stem)["ok"])
+
+    def test_an_empty_console_record_proves_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             art = _result(d)
             (d / "cdp").mkdir()
             (d / "cdp" / "console.json").write_text("[]", encoding="utf-8")
             f = _finding(d, "a marker reaches an html sink", declared="xss")
-            self.assertTrue(class_proof.grade(f.read_text().lower(), [art], d, f.stem)["ok"])
+            self.assertFalse(class_proof.grade(f.read_text().lower(), [art], d, f.stem)["ok"])
 
     def test_the_script_that_makes_the_proof_is_not_the_proof(self):
         with tempfile.TemporaryDirectory() as d:
@@ -234,6 +274,9 @@ class AnOutboundRequestNeedsAListener(unittest.TestCase):
         self.assertEqual(class_proof.RULES["xxe"][1], class_proof.RULES["ssrf"][1])
 
 
+VICTIM_ORDER = '{"order":{"id":7,"owner":"alice","address":"1 Example road","total":1200}}'
+
+
 class TwoIdentitiesInOneArtifact(unittest.TestCase):
     def test_one_identity_cannot_show_an_ownership_boundary(self):
         with tempfile.TemporaryDirectory() as d:
@@ -244,18 +287,24 @@ class TwoIdentitiesInOneArtifact(unittest.TestCase):
             self.assertFalse(rep["ok"])
             self.assertIn("two", rep["reason"])
 
-    def test_an_owner_arm_and_an_anonymous_arm_are_two(self):
+    def test_an_owner_arm_and_an_anonymous_arm_is_an_exposure_not_a_crossing(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             steps = [{"name": "owner", "method": "GET", "url": "https://example.test/api/v1/orders/7",
                       "headers": {"Authorization": "Bearer owner-token"}},
                      {"name": "nobody", "method": "GET", "url": "https://example.test/api/v1/orders/7",
                       "headers": {"Accept": "application/json"}}]
-            art = _result(d, steps=steps)
+            # Both arms answered with the same order. Until 2026-12-15 this fixture passed
+            # on the two identities alone; then it passed on the identical body. Both are
+            # wrong, because a PUBLIC catalog row reads exactly the same way (measured
+            # 2026-12-15: `{"sku":"A-1",...}` under a cookie and under nobody passed as a
+            # crossing). One credential plus nobody is an unauthenticated-exposure claim,
+            # and `cbh refute`'s credentials-removed control passes on it by construction.
+            art = _result(d, steps=steps, body=VICTIM_ORDER)
             f = _finding(d, "another user's order is readable", declared="idor")
             rep = class_proof.grade(f.read_text().lower(), [art], d, f.stem)
-            self.assertTrue(rep["ok"], rep["reason"])
-            self.assertIn("2 identities", rep["reason"])
+            self.assertFalse(rep["ok"], rep["reason"])
+            self.assertIn("UNAUTHENTICATED exposure", rep["reason"])
 
     def test_two_different_credentials_are_two(self):
         with tempfile.TemporaryDirectory() as d:
@@ -264,7 +313,7 @@ class TwoIdentitiesInOneArtifact(unittest.TestCase):
                       "headers": {"Cookie": "sid=aaa"}},
                      {"name": "b", "method": "GET", "url": "https://example.test/api/v1/orders/7",
                       "headers": {"Cookie": "sid=bbb"}}]
-            art = _result(d, steps=steps)
+            art = _result(d, steps=steps, body=VICTIM_ORDER)
             f = _finding(d, "another user's order is readable", declared="idor")
             self.assertTrue(class_proof.grade(f.read_text().lower(), [art], d, f.stem)["ok"])
 
@@ -400,8 +449,7 @@ class TheGateVerdict(unittest.TestCase):
                          declared="xss", url="https://example.test/search?q=MARKER7731")
             _result(d, name="finding", url="https://example.test/search?q=MARKER7731",
                     body="<p>MARKER7731</p>")
-            (d / "evidence").mkdir()
-            (d / "evidence" / "proof.png").write_bytes(b"\x89PNG\r\n")
+            _xss_proof(d)
             self.assertEqual(evidence.check(f)["status"], "DEMONSTRATED")
 
     def test_a_class_with_no_rule_still_reaches_demonstrated(self):

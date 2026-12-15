@@ -52,6 +52,16 @@ versioning is loosely [SemVer](https://semver.org/) at the bundle level.
   to reopen when triage asks weeks later.
 
 ### Changed
+- **The XSS class oracle needs the oracle's nonce, executed, on the target origin**
+  (`engine/class_proof.py`). It used to pass on any file whose suffix or name looked like a
+  browser artifact — a 6-byte `.png` stub, an empty `console.json` — so `javascript:` typed
+  into the address bar, an operator's `console.log`/`evaluate`, and a dialog on about:blank
+  or a sandbox domain all read as execution. Now `class_proof.py --xss-nonce <finding.md>`
+  mints `cbhx-<hex>` beside the finding (with the target origin), and the gate passes only
+  on a dialog event carrying it on that origin, or a call home carrying it (oob-responder
+  hit, HAR entry) whose Origin/Referer is that origin. Screenshots are report material, not
+  the oracle. Existing XSS findings need one re-run with the nonce. Tests:
+  `tests/test_class_proof_xss.py`.
 - **Rate-limit carve-out** (`triage-validation`, `/triage`, `/validate`):
   a missing/bypassable rate limit stays a hardening miss (kill) UNLESS
   unthrottled guessing itself extracts value — low-entropy gift-card/promo
@@ -75,6 +85,19 @@ versioning is loosely [SemVer](https://semver.org/) at the bundle level.
   promises.
 
 ### Fixed
+- **sweep's principal-swap axis was judged inverted** (`engine/sweep.py`). It shared the
+  identity-headers rule ("a changed body is the lead"), so B reading A's object
+  byte-for-byte came back clean and an owner-scoped endpoint returning B its own row came
+  back as the lead. Now: A's canary in B's answer is `CANARY-CROSSED`, the same non-trivial
+  answer is `PRINCIPAL-SAME-ANSWER`, a different body or a denial is clean. identity-headers
+  is unchanged. Canaries come from the new `cbh accounts seed <name> [--slot A|B]
+  [--put URL --field F] [--verify URL]` (`cbh-c-<account>-<hex>`, kept on the account's
+  identity.json row; the write is gated by `allow_write_probes`) and reach sweep through
+  `--canary-a/--canary-b` or env `CBH_CANARY_A/B`. class_proof's idor oracle now needs the
+  victim's data or canary in another identity's answer; two identities that both merely
+  asked (owner 200 beside attacker 403) no longer pass. Tests:
+  `tests/test_sweep_principal_swap.py`, `tests/test_accounts_canary.py`,
+  `tests/test_class_proof_idor.py`.
 - `hunt-auth-bypass/SKILL.md` contained a literal NUL byte (a control-char
   example written raw instead of escaped) — grep/Read treated the file as
   binary. Replaced with the escaped `\x00` spelling.

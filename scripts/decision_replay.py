@@ -164,6 +164,15 @@ def replay(eng: Path) -> list[str]:
             L.append(f"    unrefuted {u.get('tier','?'):<10} {u.get('severity') or '-':<9}"
                      f"{funnel.item_name(u.get('file',''))}")
             L.append(f"              why: {str(u.get('why',''))[:110]}")
+        ps = a.get("passes")
+        if ps:
+            # Only engagements with `"passes": N` in profile.json print this line, so a
+            # before/after diff on any other engagement is unchanged by it.
+            L.append(f"    passes   required={ps.get('required')} completed={ps.get('completed')} "
+                     f"last_adds={ps.get('last_adds')} saturated={ps.get('saturated')} "
+                     f"union_findings={ps.get('findings_union')} "
+                     f"union_cells={ps.get('coverage_union')} allow={a.get('allow')} "
+                     f"exit={a.get('exit_condition')}")
         fn = a.get("funnel") or {}
         if fn:
             L.append("    funnel   " + " ".join(f"{k}={v if not isinstance(v, list) else len(v)}"

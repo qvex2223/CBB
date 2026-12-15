@@ -109,3 +109,23 @@ NameID manip     = Medium/High (depends on what NameID maps to)
 - **`hunt-xxe`** — SAML assertions ARE XML; XXE in the assertion parser is a separate chain on top of XSW. Chain primitive: SAML parser without `disallow-doctype-decl` + `<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>` in assertion + `<NameID>&xxe;</NameID>` → SP renders/logs NameID → /etc/passwd contents leak in error response or audit log → file-read primitive on SAML SP infrastructure.
 - **`security-arsenal`** — Pull the SAML/XSW Payload Catalog (XSW1-XSW8 templates, comment-injection variants for libxml/Xerces/MSXML parser differences, signature-wrapping with multiple Reference elements, key-confusion payloads where attacker-IdP-signed assertions are accepted by trust-naive SPs) and the always-rejected list for "SAMLResponse accepted on the wrong endpoint" claims that don't actually validate.
 - **`triage-validation`** — Run the Pre-Severity Gate before claiming Critical on a SAML "vulnerability" that only modifies non-security-relevant attributes (display name, locale) without altering NameID, AuthnContext, or role-bearing AttributeStatements. Theoretical XML manipulation that doesn't cross an authorization boundary is Informational, not Critical — the auth-decision-changing step is the gate.
+
+### The Fragile Lock — attribute pollution, namespace confusion, void canonicalization (Fedotkin, PortSwigger Research, 2025-12-10)
+Three ways a signature check and the code that reads the identity see different documents.
+- **Signal:** the SP's stack is ruby-saml (REXML + Nokogiri), php-saml, or Rob Richards'
+  xmlseclibs. The article lists ruby-saml before 1.18.0 (CVE-2025-66567, CVE-2025-66568) and
+  xmlseclibs before 3.1.4; it says XMLSec Library and Shibboleth xmlsectool are not affected.
+- **Attribute pollution:** an element carrying both `ID` and a namespaced `samlp:ID`.
+  Namespace-agnostic getters (libxml2 `xmlGetProp`, REXML `attributes['ID']`) return one by
+  attribute order, so the signature module and the business logic can resolve different IDs.
+- **Namespace confusion:** REXML treats `xmlns`/`xml` as ordinary attributes, so a Signature
+  can be "visible to Nokogiri but invisible to REXML".
+- **Void canonicalization:** when C14N fails (the article's trigger is a relative namespace
+  URI), most implementations continue and digest an empty string.
+- **Probe:** only with an assertion you are entitled to (your own account, or an IdP you
+  control where the SP allows it). Modify your own assertion in SAML Raider and change one
+  thing at a time; keep NameID as yourself until the SP's behaviour is clear.
+- **Proof:** the SP accepts a response whose signed element and the element it reads the
+  identity from differ, or accepts one whose canonicalization failed. Record the library
+  versions and the exact mismatch; the article gives no formal proof standard. Impact
+  (another NameID) follows the triage gate above.

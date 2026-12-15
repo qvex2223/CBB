@@ -69,16 +69,21 @@ def queue_lines(delta: dict, threshold: int = QUEUE_THRESHOLD) -> list[str]:
         if op.get("risk_score", 0) < threshold:
             continue
         hints = ", ".join(op.get("risk_hints") or []) or "no hints"
+        feat = op.get("feature_signal")
         lines.append(f"- NEW `{op['method']} {op['path']}` on {op['host']} "
-                     f"(risk {op['risk_score']}: {hints})")
+                     f"(risk {op['risk_score']}: {hints})"
+                     + (f" — NEW FEATURE per changelog ({', '.join(feat['terms'])}): "
+                        f"\"{feat['entry'][:90]}\"" if feat else ""))
     for item in delta.get("operations_changed") or []:
         if item.get("security_changed") or item.get("risk_score", 0) < threshold:
             continue
         op = item["operation"]
         added = (item.get("fields_added") or []) + (item.get("parameters_added") or [])
         if added:
+            feat = item.get("feature_signal")
             lines.append(f"- CHANGED `{op['method']} {op['path']}` on {op['host']} "
-                         f"— new input(s): {', '.join(added[:8])}")
+                         f"— new input(s): {', '.join(added[:8])}"
+                         + (f" — NEW FEATURE per changelog ({', '.join(feat['terms'])})" if feat else ""))
     for asset in delta.get("assets_added") or []:
         lines.append(f"- NEW HOST `{asset.get('host')}` "
                      f"({asset.get('status')} {asset.get('title') or ''})".rstrip() + "  "
@@ -125,7 +130,19 @@ def process(target: str, manifest: Path, threshold: int = QUEUE_THRESHOLD) -> di
     if previous is None:
         rotate(manifest, snap_dir)
         return result                     # nothing to diff against yet
-    delta = RD.compare(json.loads(previous.read_text()), json.loads(manifest.read_text()))
+    # The programme's own changelog, from LOCAL files only (recon/changelog/ and friends):
+    # a feature it just announced is new code, and its routes outrank their bare risk hints.
+    # Nothing is fetched here — `cbh features fetch <url> --live` is the separate, gated step.
+    tmap = None
+    try:
+        import feature_signal as FS  # type: ignore
+        files = FS.changelog_files(manifest.parent.parent.parent, manifest)
+        if files:
+            tmap = FS.terms(FS.load_entries(files))
+            result["changelogs"] = [str(f) for f in files]
+    except Exception:  # noqa: BLE001 - a bad changelog must not cost the delta
+        tmap = None
+    delta = RD.compare(json.loads(previous.read_text()), json.loads(manifest.read_text()), tmap)
     lines = queue_lines(delta, threshold)
     queue_path = manifest.parent / "hunt-queue.md"
     if write_queue(queue_path, target, lines, previous):
@@ -137,6 +154,7 @@ def process(target: str, manifest: Path, threshold: int = QUEUE_THRESHOLD) -> di
         queue_path.unlink()
     result["previous"] = str(previous)
     result["counts"] = delta["counts"]
+    result["feature_boosted"] = delta["counts"].get("feature_boosted", 0)
     rotate(manifest, snap_dir)
     return result
 

@@ -7,6 +7,9 @@ engagement pacing, response capture, and append-only audit records.
 """
 from __future__ import annotations
 
+import datetime as _dt
+import json
+import sys
 import tempfile
 import urllib.parse
 from pathlib import Path
@@ -205,13 +208,41 @@ class RequestBroker:
             row.setdefault("engagement", self.engagement.name)
         Memory().audit(row)
 
+    def record_failed_audit(self, url: str, method: str, exc: BaseException) -> None:
+        """A request went out and its audit row did NOT get written: say so, loudly.
+
+        Every sending path wrapped `record_response` in `except Exception: pass`, so a
+        full disk or an unwritable memory dir left requests on the wire with no trail and
+        no warning (measured 2026-12-15: 2 requests, 0 rows, exit 0). The lane keeps its
+        observation — losing it would be worse — but the gap is on stderr and in
+        `audit-write-failures.jsonl` beside the trail it is missing from."""
+        line = (f"AUDIT NOT WRITTEN for {method.upper()} {url}: {type(exc).__name__}: {exc} "
+                f"— this request is NOT in audit.jsonl and cannot back a report")
+        print(f"cbh: {line}", file=sys.stderr)
+        try:
+            path = Path(Memory().dir) / "audit-write-failures.jsonl"
+            row = {"when": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+                   "source": self.source, "engagement": self.engagement.name,
+                   "method": method.upper(), "url": url,
+                   "error": f"{type(exc).__name__}: {exc}"}
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception:  # noqa: BLE001 - the stderr line is the floor
+            pass
+
     def record_response(self, url: str, method: str, status: int, body,
-                        headers: Optional[dict] = None, elapsed_ms: Optional[float] = None) -> dict:
+                        headers: Optional[dict] = None, elapsed_ms: Optional[float] = None,
+                        extra: Optional[dict] = None) -> dict:
+        """Audit one response and keep its body. `extra` adds row fields such as
+        `fired_as` (an account NAME, never a credential) so a later passive read of the
+        trail can tell whose request this was."""
         import responses
         raw = body if isinstance(body, bytes) else str(body or "").encode("utf-8", "replace")
         body_path = header_path = None
         entry = {"source": self.source, "urls": [url], "method": method.upper(),
                  "http_code": status, "elapsed_ms": elapsed_ms}
+        for key, value in (extra or {}).items():
+            entry.setdefault(key, value)
         try:
             with tempfile.NamedTemporaryFile(prefix="cbh-body-", delete=False) as fh:
                 fh.write(raw)

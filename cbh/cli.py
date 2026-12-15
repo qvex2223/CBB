@@ -1900,7 +1900,11 @@ def cmd_vectors(args: argparse.Namespace) -> int:
 
 ENGINE_MODULES = {
     "api-manifest": "api_manifest", "authz-matrix": "authorization_matrix",
+    # Where a reflected marker lands and which characters survive, before any payload.
+    "reflect-map": "reflection_context",
     "workflow": "workflow_graph", "recon-diff": "recon_delta",
+    # Changelog / release notes -> priority of new-feature routes in the recon delta.
+    "features": "feature_signal",
     "report-intel": "report_intel", "poc-minimize": "poc_minimize",
     "memory-migrate": "memory_migrate", "program-quality": "program_quality",
     "identity": "identity", "freeroam": "freeroam", "refute": "refute",
@@ -1910,6 +1914,10 @@ ENGINE_MODULES = {
     "browser": "browser_doctor", "accounts": "accounts", "cleanup": "cleanup", "doctrine": "doctrine", "hunt-start": "hunt_start", "leads": "lead_queue", "hunt-stop": "hunt_stop", "precedent": "precedent", "census": "surface_census", "diffprobe": "differential_probe", "corpus-gap": "corpus_gap", "client": "client",
     "autohunt": "autohunt", "skill-graph": "skill_graph", "autonomy": "autonomy",
     "adoption": "adoption",
+    # Rank many similar responses by rarity (status / size / headers / body structure).
+    "rarity": "response_rank",
+    # Hidden query params / headers / JSON keys, batched x8-style through RequestBroker.
+    "param-discover": "param_discovery",
     # `/poc-run` had no CLI twin, so on a client without slash commands the one step that
     # turns a claim into a `.result.json` was reachable only by naming the module path.
     "poc-run": "poc_runtime",
@@ -1921,9 +1929,19 @@ ENGINE_MODULES = {
     "audit": "audit_query",
     # Every refusal we already captured, re-read offline: a 4xx is not an empty response.
     "denial-scan": "denial_scan",
+    # Authorization oracles over captured history (audit trail, HAR, Caido): zero requests
+    # unless `--replay` is given.
+    "passive-authz": "passive_authz",
     # Where each credential came from and where it still answers (offline).
     "creds": "creds",
     "gaps": "permission_gaps",
+    # Per-feature authorization policy (who may do what): feeds sweep, authz-matrix, anomaly.
+    "policy": "policy",
+    # A confirmed bug's siblings (other API version / host / mobile surface / same param),
+    # queued as leads that point back at the finding. Offline; nothing is fired.
+    "variants": "variants",
+    # Lazy chunks, source maps and call-site endpoints out of the SPA's JavaScript.
+    "js-recon": "js_recon",
 }
 
 
@@ -2206,6 +2224,10 @@ def main() -> int:
         ("authz-matrix", "plan or evaluate principal/object/action checks"),
         ("workflow", "derive business-state hypotheses from an API manifest"),
         ("recon-diff", "compare recon/API snapshots"),
+        ("features", "changelog/release notes -> new-feature terms that raise recon-delta priority "
+                     "(`terms`, `delta OLD NEW`; `fetch URL --live` is the only step that sends)"),
+        ("js-recon", "deep JS recon: webpack/vite/Next lazy chunks, sourcemap sourcesContent, call-site "
+                     "endpoints (jsluice if installed) -> api_manifest with an evidence ledger; GET-only, paced"),
         ("report-intel", "search a local disclosed-report dataset"),
         ("poc-minimize", "render a short triager-facing reproduction"),
         ("memory-migrate", "normalize the hunt-memory schema (dry-run by default)"),
@@ -2215,7 +2237,12 @@ def main() -> int:
         ("refute", "try to KILL a finding: fire the controls that would disprove it"),
         ("oracle", "differential oracle plan: baseline-vs-probe comparisons from a manifest"),
         ("sweep", "FIRE the oracle plan (scope/pacing gated, writes off by default) and report only anomalies"),
+        ("param-discover", "hidden query params / headers / JSON keys in batches with binary split "
+                           "(x8-style); JSON keys need allow_write_probes; `--json-variants` = parser differentials"),
         ("anomaly", "class-agnostic anomalies, assumptions to invert, invariants"),
+        ("policy", "per-feature authorization policy (Targets/<eng>/policy/<feature>.json): "
+                   "`draft <manifest>` guesses one for review, `check`, `expect`; sweep, "
+                   "authz-matrix and anomaly take the expected outcome from it"),
         ("coverage", "negative space: which request dimensions were ever varied"),
         ("dedup", "same-run duplicate check: vulnerability identity vs the engagement's other findings"),
         ("debrief", "append a full-prose session debrief to the engagement's notes.md"),
@@ -2253,7 +2280,11 @@ def main() -> int:
                      "fired/closed per class from the ledgers, audit.jsonl and the funnel; "
                      "`--lint` prints only the broken rows, `--class <c>` one class in detail"),
         ("corpus-gap", "would the toolkit have found each disclosed crit/high report? (coverage + backlog)"),
+        ("variants", "queue a CONFIRMED finding's siblings as leads: same route on another API "
+                     "version/host/mobile surface, same param elsewhere (capped, deduplicated, offline)"),
         ("diffprobe", "detection-only parser-differential probe of ONE url via bbcurl (~14 GETs, paced)"),
+        ("reflect-map", "reflection-context map before any payload: where a marker lands (text/attr/JS/URL/"
+                        "CSS/comment) and which characters survive, per occurrence; 2 GETs per param"),
         ("census", "offline surface census: sibling interfaces, server-side fetchers, secret leads (--seed to the ledger)"),
         ("accounts", "the operator's accounts, one browser profile each, remembered across "
                      "sessions: `list`, `login <name> --url`, `adopt`, `use`, `paths`, `export`"),
@@ -2270,8 +2301,14 @@ def main() -> int:
         ("denial-scan", "re-read every refusal already in the corpus, zero requests: a 4xx "
                         "carrying an object, a PII key the family does not always carry, or a "
                         "body that departs from its family's constant (H1 #3862641 shape)"),
+        ("passive-authz", "authorization oracles over captured history, zero requests: a "
+                          "canary of account X in Y's response, 403-vs-404 existence, DELETE "
+                          "refused but PUT 2xx, anonymous writes; `--replay --as bob` is the "
+                          "opt-in Autorize-style three-way GET replay; `--emit-leads`"),
         ("caido-db", "read Caido's captured history in place, read-only, zero requests: "
                      "`info`, `list --host`, `show <id> --body --decode`, `grep <re> --host`"),
+        ("rarity", "rank many similar responses rarest-first (status, size class, header set, "
+                   "body structure) from `sweep --out`, `diffprobe --json`, ffuf JSON or a HAR; zero requests"),
         ("browser", "`browser doctor`: which engagement the browser resolved, Caido route, "
                     "profile holder, Chrome, display — the state behind a failed navigation; "
                     "`browser hint` reads an error on stdin and prints the next move"),

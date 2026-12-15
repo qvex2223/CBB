@@ -242,18 +242,23 @@ def _axis_value_boundary(op: dict) -> Optional[dict]:
 def _axis_hidden_field(op: dict) -> Optional[dict]:
     if op["method"] not in ("POST", "PUT", "PATCH"):
         return None
-    fields = _fields_of(op)
+    # Keys param_discovery.py saw the handler react to come first: a measured key beats
+    # the fixed guess list. They stay out of the baseline body, or the probe adds nothing.
+    discovered = [f for f in ((op.get("metadata") or {}).get("hidden_fields") or []) if f]
+    fields = [f for f in _fields_of(op) if f not in discovered]
     suspects = [f for f in fields if CLIENT_BELIEF_FIELDS.search(f)]
-    extra = [f for f in ("role", "is_admin", "verified", "balance", "status", "owner_id",
-                         "tenant_id", "user_id", "price", "discount") if f not in fields]
+    extra = discovered + [f for f in ("role", "is_admin", "verified", "balance", "status", "owner_id",
+                                      "tenant_id", "user_id", "price", "discount")
+                          if f not in fields and f not in discovered]
     if not suspects and not extra:
         return None
-    inject = extra[:4] or suspects[:2]
+    inject = extra[:max(4, len(discovered[:8]))] or suspects[:2]
     body = {**{f: "{{VALID_VALUE}}" for f in fields[:4]}, **{k: "{{ATTACKER_VALUE}}" for k in inject}}
     return {
         "axis": "hidden-field",
         "why": (f"state-changing call; extra fields {inject} may be accepted because "
-                "the handler binds the whole object"),
+                "the handler binds the whole object"
+                + (f" ({', '.join(discovered[:8])} measured by param_discovery)" if discovered else "")),
         "baseline": _with_url(op, body=json.dumps({f: "{{VALID_VALUE}}" for f in fields[:4] or ["x"]})),
         "probe": _with_url(op, body=json.dumps(body)),
         "verdict_hint": ("read the object back; if an injected field persisted, the "

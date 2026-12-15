@@ -421,3 +421,20 @@ truncation of a size field (pgx < 5.5.4 CVE-2024-27304, sqlx RUSTSEC-2024-0363, 
 drivers) smuggles a whole statement inside a ~2-4 GB parameter value. This is driven by the
 version, not by probing. Fingerprint the driver from errors or stack traces, then check the
 advisory. Do not send multi-GB bodies without approval: that is an availability risk.
+
+### PDO emulated prepares: `?` plus a null byte (Kues, Searchlight Cyber, 2025-07-21)
+- **Signal:** PHP + MySQL behind PDO (emulated prepares are PDO's MySQL default unless
+  `PDO::ATTR_EMULATE_PREPARES` is off), and user input chosen as an *identifier* — `sort`,
+  `order_by`, `column`, `fields` — wrapped in backticks with backticks escaped, in a query
+  that also binds `?` values. The article: PHP 8.3 and earlier used one MySQL-modelled
+  scanner for every dialect, with no backtick handling; 8.4 split it per dialect.
+- **Mechanism:** a null byte breaks PDO's backtick-identifier rule, so PDO reads the
+  attacker's `?` as a placeholder and substitutes a bound value into the identifier.
+- **Probe:** one read-only request with `?%00` in the identifier parameter, plus a control
+  with `x%00` (the article: a null byte alone gave no signal, and a plain 0x00–0xFF fuzz
+  missed it).
+- **Signal of the probe:** PDO's `SQLSTATE[HY093]: Invalid parameter number: number of
+  bound variables does not match number of tokens`.
+- **Proof:** HY093 is an indicator, not the finding (the article says so too). The finding
+  is the injected value echoed inside the database's own error, or a boolean/time
+  difference you control — SELECT-only, under the sqlmap limits above.

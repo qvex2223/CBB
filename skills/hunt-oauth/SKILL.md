@@ -493,3 +493,15 @@ to it. A claim on its own is a hint; the RP acting on it is the impact.
 config); `hunt-saml` for SAML assertions; `token-purpose` above when the record is reused across
 two flows rather than a claim being wrong; `hunt-session` for invalidation on a plain cookie session
 with no IdP in the chain.
+
+## Stopping redirects, and code injection via a new flow (Woltjer, CTBB lab, 2025-12-04; Kuznetsov, 2025-04-12)
+- Both need script on a client page (an XSS); test with two accounts you own. **Stopping redirects** (lab.ctbb.show/research/stopping-redirects) keeps `?code=` unconsumed and
+  readable: huge `state` echoed into the callback (414/500, often same-origin); cookie bomb on the
+  callback `Path=` (431); WAF-tripping `state`; redirect limits (Chrome: 20 server-side, 200
+  client-side in 10 s); sandboxed iframe without `allow-forms`; `navigation.entries()`.
+- **New flow** (Kuznetsov, dev.to; *not* in the CTBB article): the attacker starts a fresh flow in
+  the victim's browser (`prompt=none`, `response_mode=fragment`) with their own pre-auth session
+  and PKCE challenge, and redeems the captured code from their own client — PKCE binds the flow
+  the attacker started, so it, HttpOnly and a BFF do not help.
+- **Probe/proof:** start in session A, finish the callback in B; check silent issuance, `fragment`/
+  `web_message` modes, framing. Finding: A's code completes a login in B's session.

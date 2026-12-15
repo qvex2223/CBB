@@ -345,3 +345,18 @@ header, Edge route handlers using `NextResponse.cookies.set()`).
 
 **SKIP** — `hunt-cache-poison` for CDN/edge key manipulation, which is a different layer.
 
+
+## Re:CACHE — `Rsc: 1`, reflected Content-Type, cached SXSS (zhero & inzo_, 2026-06-03)
+- **Signal:** App Router *dynamic* page (not `x-nextjs-prerender`, which is served from
+  disk); `Rsc: 1` returns the flight payload with URL parameters reflected; request
+  headers reflected into response headers (middleware forwarding); a CDN keyed on
+  path+query that does not honour `Vary: Rsc`. Next.js sets Content-Type only if none is
+  present, so a reflected request `Content-Type` replaces `text/x-component`, and `<`/`>`
+  are not escaped in the payload.
+- **Probe:** on a URL with your own unique buster (`?cbh=<nonce>`, nobody else requests
+  it): `Rsc: 1` plus `Content-Type: text/x-cbh-<nonce>`. Then the same URL from a clean
+  client with neither header.
+- **Proof:** the clean request gets the flight payload with your content type from cache
+  (HIT/`Age`). A `text/html` demonstration stays on the nonce URL. The article gives no
+  probe of its own; this one is ours. Next.js saw no framework fix (CDNs ignore `Vary`);
+  CVE-2025-57822 cited there is a separate SSRF.

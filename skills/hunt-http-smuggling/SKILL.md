@@ -108,12 +108,14 @@ Kettle "HTTP/1.1 must die": desync now hides behind header *masking*. Detect, ne
   block, front-end headers leaking back, or a 504/deadlock on HEAD.
 - "Mystery 400" on a well-formed request, or 0.CL (an implicit Content-Length of 0 on the front)
   with an early-response gadget.
-- Hand candidates to HTTP Request Smuggler / Turbo Intruder `0cl-find-offset` only with
-  programme approval: desync affects other users' connections. `cbh diffprobe` covers the
-  header axis safely.
+- Hand candidates to HTTP Request Smuggler / Turbo Intruder `0cl-find-offset` only when the
+  engagement's own `program.md` / `scope.md` permits traffic of that kind: desync affects other
+  users' connections. The hunt runs unattended, so there is nobody to ask mid-lane — if the local
+  record does not allow it, declare `**Park:** availability` on the item, close the lane
+  `--as blocked`, and move on. `cbh diffprobe` covers the header axis safely.
 
 ### Shared-parser confusion / dangling byte (2026-11-13, operator's technique digest)
-Detection-only, and the approval wording below is not optional — this one ends in reading
+Detection-only, and the blast-radius rule below is not optional — this one ends in reading
 other users' responses.
 
 The signal the earlier rows miss: a request that is **well-formed to both hops**. Where
@@ -137,3 +139,54 @@ masking — every detector above stays quiet, while the response queue is now of
 
 **Chain:** needs `dual-matching-content-length-accepted`, `response-queue-offset-own-connection`
 · gives `response-queue-desync`, `cross-user-response-read-candidate`
+
+### HTTP Terminator trigger shapes (Kettle, PortSwigger Research, 2026-08-05)
+Detection-only, under the same approval rule as the rows above. The paper's dangling byte
+is an exploitation aid (the smuggled request is held one byte short until a victim's
+request completes it) — it is the weaponisation the section above forbids; nothing new
+to detect there.
+New CL.0-family trigger shapes the paper reports on live targets:
+- two `Content-Length` headers with the **same** value — one hop took the body as length 0
+  (one case was traced to a misconfigured Citrix NetScaler);
+- an `HTTP/1.0` request with `Transfer-Encoding: gzip` plus `Content-Length` (RFC 9112 §6.1
+  calls it faulty framing; traced to F5 BIG-IP);
+- a POST with `Content-Type: multipart/byteranges` and the payload raw in the body
+  (wrapping it in multipart boundaries did not work);
+- an `Early-Data:` header on a POST with a body (one site: Akamai in front of Azure App Gateway).
+- **Signal:** HTTP/1.1 between the hops; the paper's oracle is a baseline response that
+  changes after a trigger on another connection, or a clean request answered twice.
+- **Probe:** one shape at a time, ≤1 request/s per host (the paper's own rate), the smuggled
+  prefix a harmless `GET /cbh-<nonce>` of yours, and stop at the first hit. Only if the
+  engagement's own rules allow it: the paper's oracle crosses connections, so it touches a shared
+  pool — otherwise `**Park:** availability` and close the lane `--as blocked`.
+- **Proof:** your own follow-up request answered with the 404 for `/cbh-<nonce>`, twice.
+  A changed response on a connection you did not open is the shared pool — stop.
+
+### CRLF into the upstream request via nginx `$uri` (Stacey & Righi, PortSwigger Research, 2026-08-05)
+- **Signal:** nginx in front and the path forwarded as-is. The pattern is
+  `proxy_pass http://backend$uri;` — `$uri` is normalised, which URL-decodes `%0d%0a`, so
+  the decoded line break lands in the forwarded request. A `return` that uses `$uri` gives
+  the same flaw on the response side.
+- **Probe:** one injected line that only changes your own request's status, never a second
+  request: an invalid HTTP version after an encoded CRLF in the path (the article got 505),
+  against the same path without the CRLF as control. The article also saw 501 for an
+  injected `Transfer-Encoding: x` and 417 for an `Expect` line. No double CRLF — that is
+  request splitting, and the article notes it errors and closes connections.
+- **Proof:** the control/probe pair differs only by the encoded CRLF and the status flips
+  (404 → 505), reproduced. Response-queue poisoning is out of bounds: in the article's CDN
+  case the stolen responses belonged to unrelated applications.
+
+### Ambiguous chunk line terminators — "funky chunks" (Weikop, w4ke.info, 2025-06-18)
+- **Signal:** chunked bodies pass the front end without being rewritten. RFC 9112 allows
+  only CRLF in chunk lines, but lax parsers take a lone `\n` (or another byte) inside a
+  chunk extension as the line end. Variants: TERM.EXT / EXT.TERM (front vs back disagree on
+  extension vs terminator), TERM.SPILL / SPILL.TERM (oversized chunk, trailing "spill"
+  bytes). The author found SPILL.TERM in real systems and no vulnerable proxy for
+  TERM.SPILL. A proxy that re-chunks or strips extensions usually kills it.
+- **Probe:** the timeout probe from the author's `smugchunks` (github.com/JeppW/smugchunks):
+  a shape that makes one hop wait for bytes that never arrive. The author warns timeout
+  probes can leave connections hanging and desync shared back-end connections, so: programme
+  approval, ≤1 request/s, a handful of probes.
+- **Proof:** a consistent delay against a control with clean CRLFs, at least three times.
+  The author warns of false positives and says to verify by hand; a delay alone is a
+  candidate — the finding is the own-connection offset from the section above.

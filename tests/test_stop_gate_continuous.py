@@ -31,6 +31,13 @@ IDOR_SPEC = {"steps": [
     {"name": "other-account", "method": "GET", "url": "https://api.acme.com/users/124",
      "headers": {"Authorization": "Bearer attacker-token"}}]}
 
+# What the second arm got back. Since 2026-12-15 class_proof's idor oracle wants the
+# victim's data in the other identity's answer, not just two identities that asked: the
+# run records both arms' bodies, and the attacker's is the owner's record.
+IDOR_VICTIM = '{"id":124,"email":"user124@acme.example","name":"User 124"}'
+IDOR_STEPS = [{"result": {"status": 200, "body": IDOR_VICTIM}},
+              {"result": {"status": 200, "body": IDOR_VICTIM}}]
+
 
 URL = "https://acme.example.com/api/v1/orders/123"
 FINDING = f"""# Orders IDOR
@@ -69,7 +76,7 @@ class ContinuousMode(unittest.TestCase):
         (self.project / "findings" / f"{name}.result.json").write_text(json.dumps({
             "spec_file": f"{name}.poc.json",
             "final_verdict": "PASS",
-            "runs": [{"steps": [{"url": URL}], "result": {"status": 200}}],
+            "runs": [{"steps": [dict(st, url=URL) for st in IDOR_STEPS], "result": {"status": 200}}],
         }), encoding="utf-8")
 
     def _profile(self, **kw):

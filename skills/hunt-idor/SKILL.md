@@ -88,6 +88,13 @@ state.currentUser.organizationId
    - User A: resource owner
    - User B: attacker account
    - Log all IDs belonging to User A while authenticated as User A
+   - **Plant a canary in each:** `cbh accounts seed <A> --slot A --field <private field>`
+     (and `--slot B` for B) mints `cbh-c-<account>-<hex>`; put it in a field only that
+     account sees (bio, address line 2, a note) and `--verify <url>` reads it back. Then
+     `cbh sweep … --axes principal-swap` reports **CANARY-CROSSED** when A's canary is in
+     B's answer, and an owner-scoped endpoint that returns B its own row stays clean.
+     The IDOR gate (`class_proof`) wants the same thing in the PoC: the victim's canary
+     (or a value only the victim has) in the attacker arm's answer.
 
 4. **Replay User A's resource IDs as User B**
    - Replace session cookie/token with User B's credentials

@@ -495,3 +495,13 @@ answers `:status 200` (tunnel accepted) vs 503/`RST_STREAM CONNECT_ERROR` (refus
 port oracle over one TLS connection. Signals: envoy `allow_connect: true`, Apache
 `mod_proxy_connect`. Probe one internal port you are allowed to name; never scan ranges
 without approval.
+
+### Deny-list gaps: CGNAT, NAT64, 6to4 (SecureLayer7, CVE-2026-55245, 2026-08-28)
+- **Signal:** the fetcher classifies the resolved address itself. In the advisory (Bifrost
+  `isPublicIP` < 1.5.17) Go's `IsPrivate()` covered only RFC 1918/4193 and `Unmap()` only
+  `::ffff:0:0/96`, so `100.64.0.0/10`, `64:ff9b::/96` + `64:ff9b:1::/48` (NAT64, IPv4 in the
+  low 32 bits), `2002::/16` (6to4, IPv4 in bytes 2–5) and `fec0::/10` passed.
+- **Probe:** classifier only: control `http://127.0.0.1/` (must be rejected), then
+  `http://[64:ff9b::7f00:1]/`, `http://[2002:7f00:1::]/`, one CGNAT literal; read "blocked" vs "connect failed".
+- **Proof:** plain address rejected, embedded form attempted; reaching anything needs a NAT64
+  gateway/6to4 relay on the host's network (general networking; not in the advisory). Gate 0 above.

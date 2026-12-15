@@ -796,6 +796,80 @@ def exhaustion(project_dir: Path) -> Dict:
                        else f"{len(open_items)} open and {len(unsupported)} unsupported dead vectors")}
 
 
+# Independent passes: the fourth door, and a hold on the exhaustion one.
+#
+# One agent's sweep is one sample. `"passes": N` in profile.json says the operator wants
+# at least N independent passes (different seed, prompt or model), with coverage and
+# findings counted as their UNION (engine/coverage.py, Targets/<name>/passes.jsonl).
+# The rule is the one an independent-sample estimate needs: do not stop while a new pass
+# still adds something. So once N passes are complete AND the newest added no finding key
+# and no coverage cell the earlier ones lacked, the passes are saturated and stopping is
+# honest. Before that, a ledger that ONE pass marked exhausted is not exhaustion.
+#
+# Absent, 0 or unreadable = off, and then nothing below runs: `assess()` returns exactly
+# what it returned before this existed. Like a budget, N is the operator's own number,
+# written down in advance, so saturation also ends a continuous hunt.
+def passes_config(project_dir: Optional[Path]) -> int:
+    raw = _profile_of(project_dir).get("passes")
+    if isinstance(raw, bool):
+        return 0
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
+def _coverage_module():
+    """engine/coverage.py by path: the PyPI `coverage` package (pytest-cov) shares the
+    name, and whichever is in sys.modules first would otherwise win."""
+    import importlib.util
+    name = "cbh_engine_coverage"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).resolve().parent / "coverage.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def pass_gate(project_dir: Path, required: Optional[int] = None) -> Dict:
+    """Where the independent passes stand. `saturated` is the stop signal."""
+    n = passes_config(project_dir) if required is None else int(required)
+    try:
+        _cov = _coverage_module()
+        union = _cov.pass_union(_cov.load_passes(project_dir))
+    except Exception as exc:  # noqa: BLE001 - the gate must never fail on a bad file
+        return {"required": n, "completed": 0, "saturated": False, "last_adds": None,
+                "reason": f"pass records unreadable ({type(exc).__name__})", "per_pass": []}
+    done = union["passes"]
+    last = union["per_pass"][-1] if union["per_pass"] else None
+    saturated = bool(n) and done >= n and last is not None and not last["adds"]
+    if not n:
+        reason = "independent passes not configured"
+    elif done < n:
+        reason = f"{done}/{n} independent passes complete"
+    elif saturated:
+        reason = (f"{done} independent passes complete and pass {last['pass']} added no new "
+                  f"finding and no new coverage cell (union: "
+                  f"{len(union['findings_union'])} finding key(s), "
+                  f"{union['coverage_union']} cell(s))")
+    else:
+        reason = (f"{done}/{n} passes complete, but pass {last['pass']} still added "
+                  f"{len(last['new_findings'])} finding key(s) and "
+                  f"{last['new_coverage']} coverage cell(s) — run another pass")
+    return {"required": n, "completed": done, "saturated": saturated,
+            "last_adds": union["last_adds"] if done else None,
+            "findings_union": len(union["findings_union"]),
+            "coverage_union": union["coverage_union"],
+            "union_gain_over_best_pass": union["union_gain_over_best_pass"],
+            "per_pass": [{k: (len(v) if k == "new_findings" else v) for k, v in p.items()
+                          if k != "prompt"} for p in union["per_pass"]],
+            "reason": reason}
+
+
 def _engagement_budgets(project_dir: Path) -> Dict:
     """Read the budget numbers from the engagement's profile. Absent = no budget."""
     try:
@@ -893,6 +967,12 @@ def assess(project_dir: Optional[Path], since_ts: Optional[float] = None) -> Dic
     spend = budget(project_dir, since_ts)
 
     cont = continuous_config(project_dir)
+    passes_n = passes_config(project_dir)
+    passes = pass_gate(project_dir, passes_n) if passes_n else None
+    if passes is not None and exhausted["proven"] and not passes["saturated"]:
+        # One pass calling its ledger exhausted is one sample, not exhaustion.
+        exhausted = dict(exhausted, proven=False, held_by_passes=True,
+                         reason=f"{exhausted['reason']}, but {passes['reason']}")
 
     if proven:
         exit_condition, reason = "finding", \
@@ -903,11 +983,14 @@ def assess(project_dir: Optional[Path], since_ts: Optional[float] = None) -> Dic
         exit_condition = spend["exit_condition"]
         reason = (f"the engagement's {spend['exit_condition']} budget is spent "
                   f"({spend['detail']}) with no demonstrated >= medium finding")
+    elif passes is not None and passes["saturated"]:
+        exit_condition, reason = "passes", passes["reason"]
     else:
         exit_condition, reason = None, ("this hunt has produced no demonstrated >= medium "
                                         "finding and coverage remains open")
 
-    allow = bool(proven) or exhausted["proven"] or spend["spent"]
+    allow = bool(proven) or exhausted["proven"] or spend["spent"] or \
+        bool(passes is not None and passes["saturated"])
 
     if cont["on"]:
         # A finding is banked on disk and the sweep continues; an exhausted ledger
@@ -918,13 +1001,18 @@ def assess(project_dir: Optional[Path], since_ts: Optional[float] = None) -> Dic
             exit_condition = spend["exit_condition"]
             reason = (f"continuous mode, but the engagement's {spend['exit_condition']} "
                       f"budget is spent ({spend['detail']})")
+        elif passes is not None and passes["saturated"]:
+            # The operator's configured pass count, like a budget, may end it.
+            allow = True
+            exit_condition = "passes"
+            reason = f"continuous mode, but the configured passes are saturated: {passes['reason']}"
         else:
             exit_condition = None
             banked = f"{len(proven)} finding(s) banked this hunt; " if proven else ""
             reason = (f"continuous mode ({cont['source']}): {banked}"
                       "stopping is the operator's call, not the gate's")
 
-    return {
+    out = {
         "allow": allow,
         "continuous": cont,
         "engagement": project_dir.name,
@@ -943,6 +1031,24 @@ def assess(project_dir: Optional[Path], since_ts: Optional[float] = None) -> Dic
         "exit_condition": exit_condition,
         "reason": reason,
     }
+    if passes is not None:
+        # Only when configured, so an engagement without `passes` sees the same dict.
+        out["passes"] = passes
+    return out
+
+
+def _pass_lines(a: Dict) -> List[str]:
+    """Where the independent passes stand, for both refusals. Empty when not configured."""
+    ps = a.get("passes")
+    if not ps:
+        return []
+    lines = ["", f"Independent passes: {ps['reason']}."]
+    if not ps["saturated"]:
+        lines.append("  Next pass: a different seed, prompt or model, started with "
+                     "CBH_PASS=<id> so its requests are attributed; when it ends, "
+                     "`python3 engine/coverage.py --project <engagement> --record-pass <id> "
+                     "--since <start> --until <end> --model <m> --seed <s>`.")
+    return lines
 
 
 def _budget_lines(a: Dict) -> List[str]:
@@ -1000,6 +1106,7 @@ def continuous_message(a: Dict) -> str:
         ]
 
     lines += _budget_lines(a)
+    lines += _pass_lines(a)
 
     if a.get("claimed_but_unproven"):
         lines += ["", "Unproven claims still open — finish the PoC before writing anything else:"]
@@ -1092,6 +1199,7 @@ def block_message(a: Dict) -> str:
                   "earlier sessions. They are not what this hunt owes — today's session has "
                   "produced nothing reportable yet.)"]
     lines += _budget_lines(a)
+    lines += _pass_lines(a)
 
     fn = a.get("funnel") or {}
     if fn.get("untested_leads"):

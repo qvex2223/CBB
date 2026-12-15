@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 RISK = {"function-authorization": 95, "object-authorization": 92,
         "property-authorization": 90, "business-flow": 88, "oauth": 86,
@@ -21,7 +24,17 @@ def _operations(doc):
             for o in doc.get("operations") or []}
 
 
-def compare(old: dict, new: dict) -> dict:
+def compare(old: dict, new: dict, feature_terms: dict | None = None) -> dict:
+    """Delta of two manifests. `feature_terms` (from `feature_signal.terms`) raises the risk of
+    added/changed operations that name a feature the programme's changelog just announced."""
+    delta = _compare(old, new)
+    if feature_terms:
+        import feature_signal  # noqa: PLC0415
+        feature_signal.apply(delta, feature_terms, list(new.get("operations") or []))
+    return delta
+
+
+def _compare(old: dict, new: dict) -> dict:
     oa, na, oo, no = _assets(old), _assets(new), _operations(old), _operations(new)
     added_ops, changed_ops = [], []
     for key in no.keys() - oo.keys():
@@ -51,8 +64,14 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("old", type=Path); ap.add_argument("new", type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--changelog", type=Path, action="append", default=[],
+                    help="local changelog / release-notes file; raises new-feature operations")
     args = ap.parse_args(argv)
-    result = compare(json.loads(args.old.read_text()), json.loads(args.new.read_text()))
+    tmap = None
+    if args.changelog:
+        import feature_signal  # noqa: PLC0415
+        tmap = feature_signal.terms(feature_signal.load_entries(args.changelog))
+    result = compare(json.loads(args.old.read_text()), json.loads(args.new.read_text()), tmap)
     text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     if args.out: args.out.write_text(text)
     else: print(text, end="")

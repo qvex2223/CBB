@@ -203,3 +203,22 @@ row is the impact claim, not a step you take.
 
 Also: client-supplied fields that should be server-side (`role`, `isResident`, `template`,
 destination phone in an OTP request, array instead of string `user[email][]=`).
+
+## Go `encoding/json` footguns (Franco, Trail of Bits, 2025-06-17)
+A Go service decodes JSON differently from most gateways and validators in front of it.
+- **Signal:** Go back end (error strings like `json: cannot unmarshal`, Go-style 404 body),
+  ideally behind a gateway/validator written in something else.
+- **Duplicate keys:** Go keeps the **last** value and this cannot be switched off; parsers
+  that keep the first create a two-parser split. Probe on a harmless echoed field:
+  `{"displayName":"cbh-a","displayName":"cbh-b"}`, then reversed.
+- **Case-insensitive keys:** with no exact match Go accepts a case-insensitive one, and
+  folds U+212A (Kelvin sign `K`) to `k` and U+017F (`ſ`) to `s`. Probe: the same harmless
+  field as `DISPLAYNAME`, then with a folded character, and see which the validator blocks
+  and Go still binds.
+- **The `"-"` key:** `json:"-"` hides a field, but `json:"-,"` names it `-`, so
+  `{"-": …}` can set it. Untagged exported fields bind by their Go name in any case.
+- **Probe rules:** your own object, a benign field first; read the value back.
+- **Proof:** a security-relevant field (role, owner, price, limit) set on your own account
+  through a key the validator/gateway did not see or saw differently — then it is mass
+  assignment above, with the parser split as root cause. The article: JSON v2 changes
+  several of these defaults, so a rejection may only mean a different parser.

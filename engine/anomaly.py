@@ -499,9 +499,60 @@ DETECTORS = [
 ]
 
 
+def _policy_rows(ops: List[dict], policy: dict) -> tuple:
+    """(anomalies, invariants, uncovered ops) a confirmed policy adds.
+
+    The generic invariants above say what NO application should do. A policy says what
+    THIS one must not do, per route: each deny rule becomes an invariant naming the route,
+    the method and who is refused, with the probe that would break it; each read-only field
+    a writable call accepts becomes an anomaly."""
+    import policy as policy_mod
+    ro = set(policy.get("read_only_fields") or [])
+    anomalies, invariants, uncovered, seen = [], [], [], set()
+    for op in ops:
+        path, method = _path(op), _method(op)
+        rules = policy_mod.covering_rules(policy, path)
+        if not rules:
+            uncovered.append(f"{method} {path}")
+            continue
+        if method in ("POST", "PUT", "PATCH"):
+            bad = sorted(f for f in _fields(op) if f.split(".")[-1] in ro)
+            if bad:
+                anomalies.append({
+                    "kind": "policy-read-only-field-writable",
+                    "operation_id": _opid(op), "host": op.get("host", ""), "path": path,
+                    "fields": bad[:8],
+                    "signal": f"the policy marks {bad[:4]} read-only, and this call accepts them",
+                    "probe": _probe(op, f"send {bad[0]} with another value; read the object back",
+                                    body=json.dumps({bad[0]: "{{OTHER_VALUE}}"})),
+                    "needs_real_id": True,
+                })
+        for r in rules:
+            if r["id"] in seen or "anyone" in r["allow"]:
+                continue
+            seen.add(r["id"])
+            refused = ["guest"] if "authenticated" in " ".join(r["allow"]) else \
+                ["guest", "authenticated non-owner" if any("owner" in a for a in r["allow"])
+                 else "authenticated without the role"]
+            if r.get("requires_tier"):
+                refused.append(f"tier below {r['requires_tier']}")
+            invariants.append({
+                "id": f"policy:{r['id']}",
+                "statement": (f"{'/'.join(r['methods'])} {r['route']} succeeds only for "
+                              f"{' or '.join(r['allow'])}"
+                              + (f" with tier {r['requires_tier']}+" if r.get("requires_tier") else "")
+                              + f"; never for {', '.join(refused)}"),
+                "probe": (f"fire {r['methods'][0] if r['methods'][0] != '*' else 'GET'} {r['route']} "
+                          f"as {refused[-1]} on an object another account owns; a 2xx is the violation"),
+                "source": "policy", "match_score": 100,
+            })
+    return anomalies, invariants, uncovered
+
+
 def analyze(manifest: dict, observed: Optional[dict] = None,
-            only_hosts: Optional[Sequence[str]] = None) -> dict:
-    """Pure analysis over a manifest. No I/O, no requests."""
+            only_hosts: Optional[Sequence[str]] = None, policy: Optional[dict] = None) -> dict:
+    """Pure analysis over a manifest. No I/O, no requests. `policy` (engine/policy.py,
+    loaded) adds route-specific invariants and read-only-field anomalies."""
     ops = [o for o in (manifest.get("operations") or [])
            if not only_hosts or o.get("host") in set(only_hosts)]
     observed = observed or {}
@@ -571,8 +622,23 @@ def analyze(manifest: dict, observed: Optional[dict] = None,
         invariants.append(row)
     invariants.sort(key=lambda r: -r["match_score"])
 
+    policy_block = None
+    if policy:
+        p_anoms, p_invs, uncovered = _policy_rows(ops, policy)
+        for a in p_anoms:
+            a["not_a_finding_until"] = ("a fired request shows the read-only field changed "
+                                        "on a read-back")
+        anomalies.extend(p_anoms)
+        for inv in p_invs:
+            inv["not_a_finding_until"] = ("the probe was fired as the refused principal and "
+                                          "answered 2xx with the object")
+        invariants = p_invs + invariants
+        policy_block = {"features": policy.get("features") or [], "invariants": len(p_invs),
+                        "read_only_anomalies": len(p_anoms), "uncovered_operations": uncovered}
+
     anomalies.sort(key=lambda a: (a.get("host", ""), a.get("path", ""), a["kind"]))
     return {
+        **({"policy": policy_block} if policy_block else {}),
         "schema_version": SCHEMA_VERSION,
         "counts": {
             "operations": len(ops),
@@ -669,12 +735,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--hosts", default="", help="comma-separated hosts to limit to")
     ap.add_argument("--engagement", default="",
                     help="also read this engagement's response corpus for constant fields")
+    ap.add_argument("--policy", type=Path, default=None,
+                    help="policy file/dir (engine/policy.py): route-specific invariants")
+    ap.add_argument("--allow-draft-policy", action="store_true")
     args = ap.parse_args(argv)
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] or None
     observed = _observed_from_corpus(args.engagement) if args.engagement else {}
-    result = analyze(manifest, observed=observed, only_hosts=hosts)
+    pol = None
+    if args.policy:
+        import policy as policy_mod
+        pol = policy_mod.load(args.policy, allow_draft=args.allow_draft_policy)
+    result = analyze(manifest, observed=observed, only_hosts=hosts, policy=pol)
 
     text = to_markdown(result) if args.format == "md" else \
         json.dumps(result, indent=2, ensure_ascii=False) + "\n"

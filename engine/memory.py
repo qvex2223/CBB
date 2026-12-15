@@ -368,6 +368,12 @@ class Memory:
         """Append one outbound-request record. Called by poc_runtime after each fire."""
         rec = dict(record)
         rec.setdefault("timestamp", _now())
+        # Independent passes (engine/coverage.py): a worker started with CBH_PASS=<id>
+        # tags every request it fires, so concurrent passes do not need time windows.
+        # `pass_id`, not `pass`: the PII scrubber masks a bare `pass` as a password.
+        tag = os.environ.get("CBH_PASS", "").strip()
+        if tag:
+            rec.setdefault("pass_id", tag)
         return self._append("audit.jsonl", rec, keep=max(self.keep, AUDIT_KEEP))
 
     # ----------------------------------------------------------------- reads

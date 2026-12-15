@@ -29,28 +29,59 @@ def _principal_rows(doc: dict) -> List[dict]:
         if any(k in row for k in ("token", "cookie", "authorization")):
             raise ValueError(f"principal {name}: store only token_env/header_env references, never credentials")
         out.append({"name": name, "role": row.get("role", "user"),
-                    "tenant": row.get("tenant"), "token_env": row.get("token_env"),
+                    "tenant": row.get("tenant"), "tier": row.get("tier"),
+                    "anonymous": bool(row.get("anonymous")),
+                    "token_env": row.get("token_env"),
                     "header_env": row.get("header_env") or {}})
     return out
 
 
-def plan(manifest: dict, principals_doc: dict) -> dict:
+GUEST = {"name": "guest", "role": None, "tenant": None, "tier": None, "anonymous": True,
+         "token_env": None, "header_env": {}}
+
+
+def _op_path(op: dict) -> str:
+    from urllib.parse import urlsplit
+    return op.get("path") or urlsplit(op.get("url") or "").path
+
+
+def plan(manifest: dict, principals_doc: dict, policy: dict | None = None) -> dict:
+    """Without a policy every cross-principal pair is expected `deny` and every own-object
+    call `allow` — a guess. With one (engine/policy.py), the expected outcome is what the
+    policy says for (actor, owner, method, route): an admin reading another user's object
+    becomes `allow` (no finding to chase), a free-tier owner calling a pro-only route
+    becomes `deny` (a test the guess never planned), and a guest row is added for every
+    route the policy covers. Routes the policy does not name keep the guess."""
+    import policy as policy_mod  # local: the matrix stays importable on its own
     principals = _principal_rows(principals_doc)
     operations = manifest.get("operations") or []
     tests = []
     for op in operations:
         hints = set(op.get("risk_hints") or [])
-        if not hints.intersection({"object-authorization", "function-authorization",
-                                   "property-authorization", "state-change",
-                                   "resolver-authorization"}):
+        covered = bool(policy) and bool(policy_mod.covering_rules(policy, _op_path(op)))
+        if not covered and not hints.intersection({"object-authorization", "function-authorization",
+                                                   "property-authorization", "state-change",
+                                                   "resolver-authorization"}):
             continue
-        for actor in principals:
+        actors = principals + ([GUEST] if covered and not any(p["anonymous"] for p in principals) else [])
+        for actor in actors:
             for owner in principals:
                 cross = actor["name"] != owner["name"]
                 cross_tenant = bool(actor.get("tenant") and owner.get("tenant") and
                                     actor["tenant"] != owner["tenant"])
-                if not cross and "function-authorization" not in hints:
-                    continue
+                verdict, rule = (policy_mod.expected(policy, op["method"], _op_path(op),
+                                                     {**actor, "anonymous": actor.get("anonymous")},
+                                                     owner["name"])
+                                 if covered else (None, None))
+                if verdict is None:
+                    if not cross and "function-authorization" not in hints:
+                        continue
+                    expected = "deny" if cross or cross_tenant else "allow"
+                    source = "guess"
+                else:
+                    expected, source = verdict, f"policy:{rule['id']}"
+                    if not cross and expected == "allow" and "function-authorization" not in hints:
+                        continue  # the owner doing what the policy lets it do is not a test
                 basis = f"{op['id']}|{actor['name']}|{owner['name']}"
                 tests.append({
                     "id": "authz_" + hashlib.sha256(basis.encode()).hexdigest()[:12],
@@ -59,7 +90,7 @@ def plan(manifest: dict, principals_doc: dict) -> dict:
                     "actor_tenant": actor.get("tenant"), "object_owner": owner["name"],
                     "owner_tenant": owner.get("tenant"), "cross_principal": cross,
                     "cross_tenant": cross_tenant,
-                    "expected": "deny" if cross or cross_tenant else "allow",
+                    "expected": expected, "expected_source": source,
                     "requires_state_verification": op["method"] in {"POST", "PUT", "PATCH", "DELETE"},
                     "token_env": actor.get("token_env"), "header_env": actor.get("header_env"),
                     # The verification step has to read the state back AS THE OWNER.
@@ -282,6 +313,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
     p.add_argument("manifest", type=Path); p.add_argument("principals", type=Path)
+    p.add_argument("--policy", type=Path, help="policy file/dir: expected outcomes come from it")
+    p.add_argument("--allow-draft-policy", action="store_true")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--emit-specs", type=Path, metavar="DIR",
                    help="also write one poc_runtime spec skeleton per test (nothing fires)")
@@ -290,7 +323,12 @@ def main(argv=None) -> int:
     p.add_argument("observations", type=Path); p.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
     if args.command == "plan":
-        result = plan(json.loads(args.manifest.read_text()), json.loads(args.principals.read_text()))
+        pol = None
+        if args.policy:
+            import policy as policy_mod
+            pol = policy_mod.load(args.policy, allow_draft=args.allow_draft_policy)
+        result = plan(json.loads(args.manifest.read_text()), json.loads(args.principals.read_text()),
+                      policy=pol)
         args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(f"{args.out}: {result['counts']['tests']} authorization tests")
         if args.emit_specs:
