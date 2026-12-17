@@ -164,6 +164,32 @@ def main(argv=None) -> int:
         print(CLIENT_MAP.format(client=who))
         print()
     print(orders)
+    # The request-free snapshot, refreshed IN THE BACKGROUND at hunt start. The four passes
+    # cost ~40 s and ~580 MB and answer, with zero requests, questions the lanes were paying
+    # requests for; nothing reads them unless a snapshot exists, and across a whole measured
+    # session nobody ran the refresh by hand (5.6% of Bash calls named any new command).
+    # Detached on purpose: the orders must print now, and a stale snapshot is still read and
+    # labelled STALE, so a slow refresh costs the hunt nothing.
+    try:
+        import subprocess  # noqa: PLC0415
+
+        import request_free  # type: ignore  # noqa: PLC0415
+
+        if request_free.enabled():
+            st = request_free.staleness(request_free.load(project), project)
+            if st["state"] != "fresh":
+                log = request_free.snapshot_path(project).parent / "refresh.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                out = open(log, "a")  # noqa: SIM115
+                subprocess.Popen(  # noqa: S603
+                    [sys.executable, "-m", "cbh.cli", "request-free",
+                     "--engagement", project, "--refresh", "--no-emit"],
+                    cwd=str(Path(__file__).resolve().parent.parent),
+                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+                print(f"request-free: refreshing in the background ({st['why'] or st['state']}) "
+                      f"— `cbh request-free` when it lands, 0 requests")
+    except Exception:  # noqa: BLE001 - a refresh that cannot start never blocks a hunt
+        pass
     try:
         from lead_queue import scan, render  # type: ignore
         q = scan(eng)

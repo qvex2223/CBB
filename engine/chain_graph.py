@@ -63,12 +63,28 @@ def load(eng: Path, include_dead: bool = False):
     unblock nothing. `lead_queue._is_closed` is the one place that knows what a closure
     banner looks like in this workspace, in all five of its spellings, so it is borrowed
     rather than re-implemented (the import is local: nothing else here needs the queue).
+
+    A PARKED item is held back for exactly the same reason and must not rank a capability
+    either. It is open, so `_is_closed` says nothing about it, and until 2026-12-15 the graph
+    counted its `needs` in full: `teams-session-aimsid` kept printing as the top gap at
+    "unblocks 5 item(s), score 7" while every item behind it carried `**Park:** out-of-scope`,
+    because the Teams `aimsid` mint needs a corporate tenant outside the programme's wildcards.
+    That sent two lanes at a capability nobody can obtain -- the second spent 27 requests only
+    to re-establish that it is unreachable -- while `cbh leads`, which DOES grade the
+    declaration, read 3 workable in the same minute. `lead_queue._holds_back` is the one place
+    that knows what a declaration looks like, so it is borrowed the same way. A parked item is
+    treated as closed FOR DEMAND ONLY: `closure` still reads its `gives`, because a capability
+    it already proved stays proven whatever holds the item back.
     """
     try:
-        from lead_queue import _is_closed  # noqa: PLC0415
+        from lead_queue import _holds_back, _is_closed  # noqa: PLC0415
     except Exception:  # noqa: BLE001 - the graph still works without the flag
-        _is_closed = None
-    return item_rows(eng, closed_of=_is_closed, include_dead=include_dead)
+        return item_rows(eng, closed_of=None, include_dead=include_dead)
+
+    def _closed_or_parked(text: str):
+        return _is_closed(text) or _holds_back(text, eng)
+
+    return item_rows(eng, closed_of=_closed_or_parked, include_dead=include_dead)
 
 
 def analyse(items):

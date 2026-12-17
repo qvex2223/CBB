@@ -137,7 +137,15 @@ def core_template(path: str) -> str:
 
 
 def endpoint(method: str, url: str) -> Optional[dict]:
-    p = urllib.parse.urlsplit(url)
+    # A URL scraped out of a write-up or a corpus row is not guaranteed to parse. Measured
+    # 2026-12-15 on standoff365/webmail1: one harvested URL carried an unbalanced "[", and
+    # `urlsplit` raised `ValueError: Invalid IPv6 URL` out of `_existing()`, so `cbh variants`
+    # died on EVERY finding in the engagement instead of skipping one malformed row. An
+    # unparseable URL is not an endpoint, which is exactly what `None` already means here.
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
     if not p.netloc:
         return None
     return {"method": (method or "GET").upper(), "host": (p.hostname or "").lower(),

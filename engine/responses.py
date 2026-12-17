@@ -263,7 +263,15 @@ def _memdir(memdir: Optional[Path] = None) -> Path:
 def store_root(engagement: str = "", memdir: Optional[Path] = None) -> Path:
     d = _memdir(memdir) / "responses"
     if engagement:
-        d = d / re.sub(r"[^A-Za-z0-9_.-]", "_", engagement)[:60]
+        # One corpus directory per engagement, named by the LEAF slug. A caller may
+        # hand us either form of the same engagement — the bare slug (`webmail1`) or
+        # the platform-qualified path (`standoff365/webmail1`) — and before this the
+        # separator was sanitised to an underscore, so the two forms resolved to two
+        # different directories: writers (surface_census.py, which has always split
+        # the leaf itself) filled `webmail1` while `cbh rarity --engagement
+        # standoff365/webmail1` looked in `standoff365_webmail1` and skipped with
+        # `[Errno 2]` over a 10 509-response corpus that was sitting right there.
+        d = d / re.sub(r"[^A-Za-z0-9_.-]", "_", engagement.split("/")[-1])[:60]
     return d
 
 

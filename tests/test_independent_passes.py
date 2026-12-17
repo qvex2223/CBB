@@ -356,3 +356,26 @@ class Gate(_Tmp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheWaveNamesAnUnrecordedPassLedger(unittest.TestCase):
+    """`cbh coverage --record-pass` existed and no engagement had ever called it, so
+    `passes.jsonl` did not exist anywhere and `stop_gate.pass_gate` never had a record to
+    read. The wave now NAMES the command — printed, never written: a pass record feeds the
+    saturation verdict, so closing a pass is the orchestrator's call, not a side effect."""
+
+    def test_the_line_appears_only_when_the_engagement_asks_for_passes(self):
+        import autohunt as AH
+
+        w = AH.wave("standoff365/webmail1", slots=1)
+        if w.get("error"):
+            self.skipTest(f"no engagement to render a wave from: {w['error']}")
+        base = dict(w)
+        off = AH.render({**base, "passes_required": 0, "passes_recorded": 0})
+        self.assertNotIn("Passes:", off)
+        on = AH.render({**base, "passes_required": 3, "passes_recorded": 0})
+        self.assertIn("Passes:", on)
+        self.assertIn("--record-pass", on)
+        self.assertIn(base["engagement_dir"], on)
+        done = AH.render({**base, "passes_required": 3, "passes_recorded": 1})
+        self.assertNotIn("Passes:", done)

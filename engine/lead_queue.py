@@ -45,6 +45,7 @@ import capability  # the one supply/demand count, shared with chain_graph
 import funnel  # the one definition of a funnel item
 import autonomy  # the closed list of reasons a vector may still be parked
 import lead_precheck  # request-free "is this lead already answered on the record?"
+import request_free  # the cached request-free passes, read per lane (never computed here)
 
 # A status banner is written five ways in this workspace, and only the first of them was ever
 # detected here: `**Status:** X`, `**Status: X**` (colon inside the bold), `**Status** : X`,
@@ -347,6 +348,20 @@ def _profile(eng: Path) -> dict:
         return {}
 
 
+# What `cbh accounts list` shows as a live account: a stored state file, a bound browser
+# profile, a login cookie, or a recorded sign-in (`engine/accounts.py` `freshness`/`_print_list`).
+# Credentials alone (an email and a password for a signup that was refused) are not a session.
+SESSION_KEYS = ("state", "storage_state", "profile", "login_cookie",
+                "logged_in", "signed_in", "verified", "session", "web_session")
+
+
+def _has_session(row: dict) -> bool:
+    """A live session stands behind this row: one of SESSION_KEYS, and not a dead account."""
+    if str(row.get("status", "ok")).lower() in ("failed", "blocked", "dead"):
+        return False
+    return any(row.get(k) for k in SESSION_KEYS)
+
+
 def accounts_held(eng: Path) -> set[str]:
     """Account roles this engagement can act as: identity.json + *session-held* primitives."""
     held: set[str] = set()
@@ -355,9 +370,30 @@ def accounts_held(eng: Path) -> set[str]:
         try:
             d = json.loads(idf.read_text(encoding="utf-8"))
             items = d if isinstance(d, list) else [d]
+            acc = d.get("accounts") if isinstance(d, dict) else None
             # engine/accounts.py: one row per account the operator handed over.
-            if isinstance(d, dict) and isinstance(d.get("accounts"), dict):
-                items = items + list(d["accounts"].values())
+            if isinstance(acc, dict):
+                items = items + [r for r in acc.values() if isinstance(r, dict)]
+            elif (isinstance(acc, list) and any(isinstance(r, dict) for r in acc)
+                  and not any(isinstance(r, dict) and _has_session(r) for r in acc)):
+                # A LIST `accounts` member is NOT the ledger's registry: `accounts.registry`
+                # reads the dict form only, so `cbh accounts list` prints `no accounts
+                # registered for <eng>` for an engagement shaped this way. Where no row in
+                # that list has a session behind it either, the document records no account
+                # at all, and the envelope AROUND the list is a container, not an account:
+                # on standoff365/paywallet it has no "role" key, so the `or "user"` default
+                # below manufactured a held `user` out of five rows that each say NO ACCOUNT
+                # EXISTS, while the ledger denied all of them. `cbh leads` then read
+                # `accounts held: user` and `0 wait on an account` in the same minute as
+                # `cbh accounts list` read none, so a lead that genuinely needs an identity
+                # was graded against a credential nothing stands behind.
+                # Deliberately narrow: where a list row DOES carry a session (intigriti/
+                # pwmanager holds a signed-in browser profile under `role: owner-trial`),
+                # the engagement really holds something and this leaves its reading exactly as
+                # it was: re-labelling `user` as `owner-trial` there would re-grade that
+                # engagement's own account-shaped leads, which is a separate decision for the
+                # operator and not part of this bug.
+                items = []
             for it in items:
                 if isinstance(it, dict) and str(it.get("status", "ok")).lower() not in ("failed", "blocked", "dead"):
                     held.add(str(it.get("role") or "user").lower())
@@ -655,6 +691,13 @@ def scan(eng: Path) -> dict:
     held = accounts_held(eng)
     eng_toks = _eng_tokens(eng)
     self_reg = bool(prof.get("self_registration", True))
+    # `relative_to` RAISES on a relative path and on an engagement outside `Targets/`, and
+    # it was taking the whole queue down with it (a caller passing `Targets/<p>/<e>` is
+    # ordinary). The snapshot is keyed by the engagement leaf anyway.
+    try:
+        q_eng_name = str(eng.resolve().relative_to(_targets_root()))
+    except (ValueError, OSError):
+        q_eng_name = eng.name
     items, closed, blocked, stalled, undeclared, park_open, needs_acct = [], 0, 0, 0, 0, 0, []
     needs_retry = 0
     # Graph input: `capability.item_rows` walks the SAME files `cbh chain-graph` walks —
@@ -667,6 +710,15 @@ def scan(eng: Path) -> dict:
     # the response corpus are read one time, not once per lead.
     pre_idx = None
     precheck_flagged = precheck_overridden = 0
+    # The request-free passes, as a snapshot taken earlier. READ, never computed: the passes
+    # cost ~45 s and 560 MB on this engagement's 13 262 exchanges while this queue runs in
+    # ~1.1 s and is read ~200 times a session. Measured session a7d5ea91 (2026-12-15):
+    # `cbh passive-authz` ran 25 times and `cbh coverage` 15, all by hand, and not one of
+    # their answers reached a lane's brief; `cbh reflect-map` was named in 7 briefs and run
+    # zero times. A command named in prose is not used, so the answer is printed on the row.
+    rf_snap = request_free.load(q_eng_name) if request_free.enabled() else None
+    rf_stale = request_free.staleness(rf_snap, q_eng_name) if rf_snap else None
+    rf_hinted = 0
     for kind in ("primitives", "leads"):
         # `funnel.tier_items` is the one definition of what an item is: flat `<slug>.md`
         # plus the folder-per-item write-up, and never the tier's own README. A bare
@@ -762,6 +814,15 @@ def scan(eng: Path) -> dict:
                         precheck_overridden += 1
                     else:
                         precheck_flagged += 1
+            # What the record already answers about THIS lane's routes. A hint on the row,
+            # never a filter: the ranking above is unchanged and no lead is hidden.
+            if rf_snap is not None:
+                routes = set(lead_precheck.item_routes(funnel.item_name(f), text) or [])
+                rf_rows = request_free.hints(rf_snap, routes,
+                                             lead_precheck.item_host(funnel.item_name(f), text) or "")
+                if rf_rows:
+                    row["request_free"] = rf_rows
+                    rf_hinted += 1
             if _is_stalled(text):
                 stalled += 1
                 row["stalled"] = True
@@ -803,13 +864,19 @@ def scan(eng: Path) -> dict:
     unlock: dict[str, list] = {}
     for r in needs_acct:
         unlock.setdefault(r["unmet_account"], []).append(r)
-    return {"engagement": str(eng.relative_to(_targets_root())), "accounts_held": sorted(held),
+    # Same guard as `q_eng_name` above: a relative engagement path used to raise HERE, at the
+    # return, after the whole scan had already been done.
+    return {"engagement": q_eng_name, "accounts_held": sorted(held),
             "self_registration": prof.get("self_registration", True),
             "open": items, "needs_account": unlock, "closed": closed, "blocked": blocked,
             "stalled": stalled, "needs_retry": needs_retry, "undeclared_block": undeclared,
             "park_without_closure": park_open,
             "precheck_flagged": precheck_flagged,
             "precheck_overridden": precheck_overridden,
+            "request_free": ({"state": (rf_stale or {}).get("state"),
+                              "why": (rf_stale or {}).get("why"),
+                              "built": rf_snap.get("built"), "hinted": rf_hinted}
+                             if rf_snap else {"state": "missing", "hinted": 0}),
             "park_reasons": list(autonomy.retained(eng))}
 
 
@@ -850,6 +917,21 @@ def render(q: dict, top: int) -> str:
            + (f" · {q['precheck_flagged']} lead(s) look already answered on the record "
               f"(ranked down, not closed)" if q.get("precheck_flagged") else ""),
            f"accounts held: {', '.join(q['accounts_held']) or 'none'}"]
+    # Never silently serve a stale snapshot as the record, and never build one here.
+    rf = q.get("request_free") or {}
+    if rf.get("state") == "missing":
+        out.append("request-free record: none — `cbh request-free --refresh` (0 requests, ~45s) "
+                   "puts the passive-authz / rarity / coverage answers on these rows")
+    elif rf.get("state") == "stale":
+        # States the age; does not order a refresh. On paywallet 2026-12-16/17 this line
+        # demanded one on every `cbh leads` for a whole session while the lanes had banned
+        # the command, so it read as an instruction nobody could follow. A RECORD line is
+        # dated, which is all a lane needs to decide what it still answers.
+        out.append(f"request-free record: taken {rf.get('built')} ({rf.get('why')}) — a RECORD "
+                   f"line below is what the record said THEN, not a reading of now")
+    elif rf.get("hinted"):
+        out.append(f"request-free record: {rf['hinted']} lane(s) carry a RECORD line "
+                   f"(built {rf.get('built')})")
     out.append(f"\nNEXT (one deep-hunter lane each, drive to PROVEN or close):")
     for r in q["open"][:top]:
         stale = f" · untouched {r['age_days']}d" if r["age_days"] >= 3 else ""
@@ -894,8 +976,14 @@ def render(q: dict, top: int) -> str:
         var = (f" · VARIANT x{r['variant_boost']:.1f} of `{r['variant_of']}` "
                f"({r['variant_relation']}) — re-fire the source's oracle here") \
             if r.get("variant_of") else ""
+        # The request-free record for this lane's own routes, printed unasked for the same
+        # reason the precedent below is: an answer on the screen gets used, a command named
+        # in a brief does not.
+        rfl = ""
+        if r.get("request_free"):
+            rfl = f" · RECORD — {request_free.line(r['request_free'])}"
         out.append(f"  {r['score']:>8}  [{r['kind']}/{r['class']} ≤{r['reward']:,}]"
-                   f"{unb}{var}{stale}{retry}{reg}{und}{pwc}{pre}  {r['file']}")
+                   f"{unb}{var}{stale}{retry}{reg}{und}{pwc}{pre}{rfl}  {r['file']}")
         # Paid precedent for THIS lane, unasked. `cbh report-intel` was named in 103 worker
         # briefs in session a0053cc0 and run zero times, because it needs a dataset path and
         # an invented query; here the query comes from the lead file itself. A hint printed

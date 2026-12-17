@@ -61,12 +61,15 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "engine"))
 
 import funnel
+from urllib.parse import urlsplit
 
 import chain_graph  # noqa: E402
 import client as client_mod  # noqa: E402
+import lead_precheck  # noqa: E402
 import lead_queue  # noqa: E402
 from lead_queue import cut as _cut  # noqa: E402
 import precedent  # noqa: E402
+import request_free  # noqa: E402
 import skill_graph  # noqa: E402
 import stop_gate  # noqa: E402
 
@@ -395,6 +398,58 @@ def _corpus_class(item: dict, rungs: list[dict]) -> str:
     return next((c for c in candidates if c), "")
 
 
+_PARAM_IN_URL_RE = re.compile(r"[?&]([A-Za-z_][A-Za-z0-9_.\[\]-]{0,39})=")
+_PARAM_IN_TEXT_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.\[\]-]{0,39})`\s*(?:param|parameter|field)")
+
+
+def _item_text(item: dict, eng: Path) -> str:
+    """The item's own write-up, read once per brief (one small file, ~10 briefs a wave)."""
+    rel = item.get("file") or ""
+    if not rel:
+        return ""
+    f = Path(rel)
+    if not f.is_absolute():
+        f = Path(eng) / rel
+    try:
+        return f.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _first_url(item: dict, text: str = "") -> str:
+    """The lane's own url, for a command it can paste: the first in-scope URL its file names."""
+    for u in lead_precheck.URL_RE.findall(text or item.get("title") or ""):
+        u = u.rstrip(".,;:)")
+        host = urlsplit(u).hostname or ""
+        if host and not lead_precheck.payload_host(host):
+            return u
+    hosts = item.get("hosts") or []
+    return f"https://{hosts[0]}/" if hosts else ""
+
+
+def _first_param(item: dict, text: str = "") -> str:
+    """The parameter the item itself names, so `--param` is not invented by the worker."""
+    m = _PARAM_IN_TEXT_RE.search(text or "") or \
+        _PARAM_IN_URL_RE.search(_first_url(item, text) or text or "")
+    return m.group(1) if m else ""
+
+
+def _passes_required(eng: Path) -> int:
+    try:
+        return int(stop_gate.passes_config(eng) or 0)
+    except Exception:  # noqa: BLE001 - a wave must render even with a broken profile
+        return 0
+
+
+def _passes_recorded(eng: Path) -> int:
+    try:
+        import coverage as _cov  # noqa: PLC0415
+
+        return len(_cov.load_passes(eng) or [])
+    except Exception:  # noqa: BLE001 - an unreadable ledger is reported as none recorded
+        return 0
+
+
 def brief_for(item: dict, eng: Path, graph: dict, requests: int, role: str) -> dict:
     """Everything a worker needs for one item, with each claim's source attached."""
     # `other` is `lead_queue`'s "no CLASS_WORDS rule matched" placeholder, and it is the
@@ -404,6 +459,7 @@ def brief_for(item: dict, eng: Path, graph: dict, requests: int, role: str) -> d
     # tie: lane 2 of the 2026-11-12 wave loaded `hunt-misc` for a 262-endpoint SSR render
     # surface and lost its chains with it.
     label = item.get("class", "")
+    _item_txt = _item_text(item, eng)
     # `needs` is the graph's slug reading and `needs_text` the chain line's words; the
     # ladder scores text, so it reads both. With slugs alone a lane whose line said
     # ``needs `authenticated session on online.factorco.example`` was briefed without
@@ -521,6 +577,15 @@ def brief_for(item: dict, eng: Path, graph: dict, requests: int, role: str) -> d
         # reads those references BEFORE its first request.
         "precheck": list(item.get("precheck") or []),
         "precheck_override": bool(item.get("precheck_override")),
+        # engine/request_free.py: what the request-free passes already answered about THIS
+        # lane's routes, plus the ONE bounded sending command for its class with the lane's
+        # own url and parameter already filled in. Measured on session a7d5ea91: `cbh
+        # reflect-map` was named in 7 briefs and run 0 times, `cbh param-discover` 1 and 0,
+        # because each brief named the command without an argument and the worker had to
+        # invent one. A command that can be pasted is a command that gets run.
+        "request_free": list(item.get("request_free") or []),
+        "sender": request_free.sender_for(cls, _first_url(item, _item_txt),
+                                          _first_param(item, _item_txt)),
         # engine/pacing.py serves the most valuable waiting lane first; the lane passes its
         # lead's score to bbcurl as CBH_LANE_SCORE (see `transport` in render()).
         "score": int(item.get("score") or 0),
@@ -802,6 +867,11 @@ def wave(program: str = "", slots: int = 0, role: str = "") -> dict:
         # Code `Stop` hook, so for any other client the verdict is advisory and this line is
         # the only place it is ever seen (0 of 59 recorded stop_gate sessions were non-Claude).
         "stop_hook": client_mod.stop_hook(),
+        # The independent-pass ledger: how many this engagement asks for, and whether any
+        # record exists. Read-only here — see the `Passes:` line in `render`.
+        "passes_required": _passes_required(eng),
+        "passes_recorded": _passes_recorded(eng),
+        "engagement_dir": str(eng),
         "queue": {k: (len(v) if isinstance(v, list) else v)
                   for k, v in queue.items() if k in ("open", "closed", "blocked", "stalled")},
         "accounts_wanted": accounts,
@@ -908,6 +978,15 @@ def render(w: dict) -> str:
                 L.append(f"            it `--as refuted --note 'precheck: <ref>'` and hand back — zero requests")
             for r in b["precheck"][:3]:
                 L.append(f"            {r['signal']}: {_cut(r['detail'], 110)} — {r['ref']}")
+        # The request-free record for this lane's routes, and the one sending command it can
+        # paste. Both are answers, not instructions to go and find an answer.
+        if b.get("request_free"):
+            L.append("  RECORD    the request-free passes already answered this, over captured "
+                     "history (0 requests):")
+            for r in b["request_free"][:3]:
+                L.append(f"            {r['signal']}: {_cut(r['detail'], 110)} — {r['ref']}")
+        if b.get("sender"):
+            L.append(f"  MAP FIRST {b['sender']}")
         if b["needs"]:
             L.append(f"  needs     {', '.join(b['needs'][:3])}")
         if b.get("network_wall"):
@@ -1011,6 +1090,17 @@ def render(w: dict) -> str:
     # mechanism it gets.
     L.append(f"Stop gate: {'may stop' if w['allow_stop'] else 'KEEP HUNTING'} — "
              f"{w['stop_reason'][:160] or 'no reason recorded'}")
+    # The independent-pass ledger, named only where the engagement asked for one. `cbh
+    # coverage --record-pass` exists and nothing has ever called it: `passes.jsonl` does not
+    # exist on any engagement, so `stop_gate.pass_gate` has never had a record to read and
+    # the `unattributed` status it defends against has never been reached. Printed, not
+    # written: a pass record feeds the saturation verdict, so it is the orchestrator that
+    # closes a pass, not a bookkeeping command.
+    if w.get("passes_required") and not w.get("passes_recorded"):
+        L.append(f"Passes:    this engagement asks for {w['passes_required']} independent "
+                 f"pass(es) and NONE is recorded — when this wave lands, close it with "
+                 f"`cbh coverage --project {w['engagement_dir']} --record-pass <id> "
+                 f"--since <wave start ISO> --until <now ISO>`")
     if not w.get("stop_hook"):
         # An advisory is not a mechanism. Measured on intigriti/pwmanager 2026-11-18: this
         # exact line printed on every wave and the session still handed the turn back to the

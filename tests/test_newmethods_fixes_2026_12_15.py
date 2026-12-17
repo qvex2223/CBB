@@ -214,7 +214,7 @@ class PassiveAuthzObjectRules(unittest.TestCase):
         xs = [PA._x("har", "r1", "POST", "https://h/api/note", 200, "bob",
                     "saved alice-canary-xyz", "", "2026-12-15T10:00:00+00:00",
                     sent='{"note": "alice-canary-xyz"}')]
-        res = PA.scan(xs, {"alice": "alice-canary-xyz"})
+        res = PA.scan(xs, {"alice-canary-xyz": "alice"})
         self.assertEqual([f["kind"] for f in res["findings"]], [])
 
     def test_an_object_anonymous_can_read_is_marked_not_a_crossing(self):
@@ -222,7 +222,7 @@ class PassiveAuthzObjectRules(unittest.TestCase):
                     "alice-canary-xyz", "", "2026-12-15T10:00:00+00:00"),
               PA._x("t", "r2", "GET", "https://h/api/public/note/7", 200, "anonymous",
                     "alice-canary-xyz", "", "2026-12-15T10:01:00+00:00")]
-        res = PA.scan(xs, {"alice": "alice-canary-xyz"})
+        res = PA.scan(xs, {"alice-canary-xyz": "alice"})
         bob = [f for f in res["findings"] if f.get("actor") == "bob"]
         self.assertTrue(bob)
         self.assertTrue(bob[0]["public_object"])

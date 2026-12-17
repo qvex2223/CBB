@@ -34,6 +34,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
+try:
+    from engine import funnel
+except ImportError:  # running from inside engine/
+    import funnel
+
 MAX_SCAN = 200  # result files to consider; an engagement with more has other problems
 
 # Claims that live on the wire, not in a single status code. A report that says
@@ -66,9 +71,32 @@ HTTP_STATUS_RE = re.compile(r"^HTTP/\d", re.M)
 
 def _load(path: Path) -> Optional[dict]:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return None
+    # A JSON array is not an artifact this reader understands; before 2026-12-17 it
+    # reached `.get` and raised `AttributeError: 'list' object has no attribute 'get'`.
+    return doc if isinstance(doc, dict) else None
+
+
+def _refute_doc(path: Path) -> Optional[dict]:
+    """One refutation record read from `<stem>.refute.json`, or None.
+
+    A refutation file holds EITHER one record or a JSON ARRAY of them, newest last:
+    a second refuter lane appends its record instead of overwriting the first, so the
+    earlier verdict stays on the record. Every reader here wants the NEWEST one.
+    Measured 2026-12-17: one array in `primitives/` crashed `cbh evidence` for every
+    item in that directory, because `_refute_candidates` globs the whole folder —
+    `AttributeError: 'list' object has no attribute 'get'` at this module's line 162.
+    """
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(doc, list):
+        records = [r for r in doc if isinstance(r, dict)]
+        return records[-1] if records else None
+    return doc if isinstance(doc, dict) else None
 
 
 def _urls(doc: dict) -> List[str]:
@@ -150,9 +178,8 @@ def _refute_candidates(target: Path) -> List[Path]:
     for c in sorted(parent.glob("*.refute.json")):
         if c in out:
             continue
-        try:
-            doc = json.loads(c.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        doc = _refute_doc(c)
+        if doc is None:
             continue
         spec = str(doc.get("spec_file") or doc.get("spec") or "")
         spec_stem = Path(spec).name[:-len(".json")] if spec.endswith(".json") else ""
@@ -179,9 +206,8 @@ def _refutation(target: Path) -> Dict | None:
         return None
     for cand in _refute_candidates(target):
         if cand.is_file():
-            try:
-                doc = json.loads(cand.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            doc = _refute_doc(cand)
+            if doc is None:
                 continue
             if doc.get("verdict") in ("KILLED", "MIS-FRAMED"):
                 return {"file": str(cand), **doc}
@@ -201,10 +227,10 @@ def refute_record(target: Path) -> Dict | None:
         return None
     for cand in _refute_candidates(target):
         if cand.is_file():
-            try:
-                return {"file": str(cand), **json.loads(cand.read_text(encoding="utf-8"))}
-            except (OSError, ValueError):
+            doc = _refute_doc(cand)
+            if doc is None:
                 continue
+            return {"file": str(cand), **doc}
     return None
 
 
@@ -505,13 +531,30 @@ def _verdict(text: str, rows: List[Dict], refutation: Dict | None = None,
 def check(target: Path) -> Dict:
     """Verdict on whether `target` is backed by a fired, passing PoC."""
     artifacts = collect(target)
+    # The write-up to grade. A FOLDER target is the folder-form layout, and reading no
+    # text there made the gate grade against the empty string: measured 2026-12-15 on
+    # `findings/doc-readonly-member-publishes-owner-folder/`, whose write-up carries both
+    # `**Class:** business-logic` and a `**Victim:**` line. Handed the `.md` the gate read
+    # the class; handed the FOLDER it answered "the finding declares no class" and "No
+    # victim line", and that false complaint's own remedy text says to `--demote` a
+    # conforming finding. `cbh triage` on the same folder returned PASS, so the two readers
+    # disagreed on one corpus. `funnel.item_write_up` owns this resolution already.
+    doc = target
+    if target.is_dir():
+        doc = funnel.item_write_up(target) or target
     text = ""
-    if target.is_file() and not target.name.endswith(".result.json"):
+    if doc.is_file() and not doc.name.endswith(".result.json"):
         try:
-            text = target.read_text(encoding="utf-8", errors="replace").lower()
+            text = doc.read_text(encoding="utf-8", errors="replace").lower()
         except Exception:  # noqa: BLE001
             text = ""
     where = target.parent if target.is_file() else target
+    # NOTE: the name stays `target.stem`, NOT `funnel.item_name(doc)`. It is the prefix the
+    # class oracle looks artifacts up by (`<name>.xss-nonce.json`), not a display slug, and
+    # `item_name` deliberately returns the PARENT FOLDER for a generic stem like
+    # `finding.md` — which made `tests/test_class_proof.py:453` go CLASS-UNPROVEN because
+    # `finding.xss-nonce.json` no longer matched. For a folder target `.stem` is the folder
+    # name, which is what the folder-form artifacts are prefixed with anyway.
     return _check(text, artifacts, where, _refutation(target), target.stem)
 
 

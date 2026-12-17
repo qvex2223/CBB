@@ -1940,6 +1940,9 @@ ENGINE_MODULES = {
     # A confirmed bug's siblings (other API version / host / mobile surface / same param),
     # queued as leads that point back at the finding. Offline; nothing is fired.
     "variants": "variants",
+    # Every request-free pass as ONE cached snapshot, so `cbh leads` and `cbh autohunt`
+    # can print their answers on the lane's own row without paying ~12.5 s per call.
+    "request-free": "request_free",
     # Lazy chunks, source maps and call-site endpoints out of the SPA's JavaScript.
     "js-recon": "js_recon",
 }
@@ -2282,6 +2285,8 @@ def main() -> int:
         ("corpus-gap", "would the toolkit have found each disclosed crit/high report? (coverage + backlog)"),
         ("variants", "queue a CONFIRMED finding's siblings as leads: same route on another API "
                      "version/host/mobile surface, same param elsewhere (capped, deduplicated, offline)"),
+        ("request-free", "all five request-free passes as one cached snapshot (--refresh, ~12s, "
+                         "0 requests); `cbh leads` and `cbh autohunt` read it per lane"),
         ("diffprobe", "detection-only parser-differential probe of ONE url via bbcurl (~14 GETs, paced)"),
         ("reflect-map", "reflection-context map before any payload: where a marker lands (text/attr/JS/URL/"
                         "CSS/comment) and which characters survive, per occurrence; 2 GETs per param"),

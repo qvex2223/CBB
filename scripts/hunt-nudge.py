@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -383,6 +384,28 @@ def main() -> int:
                     "has an answer and 'stuck' stops being a state you can be in.")
             msgs.append("\n".join(lines))
     except Exception:  # noqa: BLE001
+        pass
+
+    # The request-free snapshot, named ONCE every two hours while a hunt is armed. The four
+    # passes answer, with zero requests, questions the lanes pay requests for, and over a whole
+    # measured session (1250 tool calls) nobody refreshed them by hand; `cbh hunt-start` now
+    # refreshes at arm time, and this is the reminder for a session that never ran it.
+    try:
+        if _armed(ev) and _in_engagement(ev):
+            sys.path.insert(0, str(REPO / "engine"))
+            import request_free  # type: ignore  # noqa: PLC0415
+
+            proj = os.environ.get("CBH_PROJECT") or ""
+            if proj and request_free.enabled():
+                st = request_free.staleness(request_free.load(proj), proj)
+                last = float((_state().get("request_free") or {}).get("said", 0))
+                if st["state"] != "fresh" and (time.time() - last) > 7200:
+                    _save_state(request_free={"said": time.time()})
+                    msgs.append(
+                        f"REQUEST-FREE: the snapshot is {st['state']} ({st['why'] or 'never built'}). "
+                        f"`cbh request-free --refresh` — 0 requests, ~40 s, and `cbh leads` then "
+                        f"prints what captured history already answers on each lane's own row.")
+    except Exception:  # noqa: BLE001 - a broken hook must never block the session
         pass
 
     if msgs:

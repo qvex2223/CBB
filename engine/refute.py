@@ -358,6 +358,18 @@ def answer_never_moved(spec: Dict, project: Optional[Path]) -> Optional[Dict]:
     except Exception:  # noqa: BLE001
         return None
     if res is not None:
+        # `constant_field_alert` still filters by SUBSTRING, so host+path is a PREFIX match and
+        # a shallow route borrows a deeper route's corpus. Measured 2026-12-17 on
+        # standoff365/paywallet: a claim whose spec fires `https://yookassa.ru/integration/`
+        # was KILLED off 60 captures of `https://yookassa.ru/integration/simplepay/shop/info`
+        # -- a different application, whose constant `success` field the claim does not have
+        # and never relied on. The 2026-11-27 fix added the host and stopped the cross-HOST
+        # case; this stops the same error one level down, on the path. A corpus for a route the
+        # spec did not fire is evidence about a different request, so it is no oracle at all.
+        got = str(res.get("path") or res.get("url") or "")
+        got_path = re.sub(r"^https?://[^/]+", "", got).split("?")[0].rstrip("/")
+        if got_path and got_path != path.rstrip("/"):
+            return None
         # Name the host the constant came from, so a verdict can be read back later
         # without re-deriving which application was measured.
         res.setdefault("host", host)
@@ -862,6 +874,32 @@ def main(argv: Optional[List[str]] = None) -> int:
     out = judge(results, skipped, answer_never_moved(spec, project), coverage)
     out["target"] = str(target)
     out["spec_file"] = str(spec_path)
+
+    # A SURVIVED is a claim about the MECHANISM, and `judge` never sees the attack arm --
+    # it reads controls only. So when the exploit spec itself did not reproduce, "no control
+    # killed it" says nothing: the controls had nothing to kill. Measured 2026-12-17 on
+    # standoff365/paywallet: a claim that a field lands unescaped in an inline script printed
+    # `VERDICT: SURVIVED` while its own attack arm had FAILED
+    # (`body missing expected string: 'cbhka3</script>'`, status 200) and the one control that
+    # ran FAILED for that same cause -- the escaping was in fact context-correct, so read
+    # alone the verdict would have kept a false claim alive. The lane caught it by hand; the
+    # gate should not need a lane to. Only SURVIVED is touched: a KILLED or MIS-FRAMED control
+    # that PASSED is a real refutation of that hop whether or not the attack arm reproduced.
+    attack_art = spec_path.with_name(spec_path.stem + ".result.json")
+    if attack_art.is_file():
+        try:
+            _av = json.loads(attack_art.read_text(encoding="utf-8")).get("final_verdict")
+        except (OSError, ValueError):
+            _av = None
+        if _av is not None:
+            out["attack_arm"] = {"artifact": attack_art.name, "verdict": _av}
+            if _av != "PASS" and out["verdict"] == SURVIVED:
+                out["verdict"] = INCOMPLETE
+                out["why"] = (
+                    f"the exploit spec's OWN arm did not reproduce ({attack_art.name}: "
+                    f"{_av}), so there was no mechanism for a control to kill: "
+                    "'no control passed' is UNMEASURED here, not a surviving finding"
+                    + ("; prior reading: " + str(out.get("why")) if out.get("why") else ""))
 
     # Stamp WHAT THE CLAIM SAID when the arms fired, so a later gate can tell an
     # append from an edit. Without this, `stop_gate._refute_gap` compares mtimes and

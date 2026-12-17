@@ -186,6 +186,68 @@ def _jar_line(c: dict) -> str:
                       str(c.get("name") or ""), str(c.get("value") or "")])
 
 
+# The live profile's own cookie store, per engine. `export` only re-serialises the
+# storage-state SNAPSHOT (`browser-state.json`); it never reads the profile. So when a
+# navigation mints a new cookie in the live browser and nothing re-writes that snapshot,
+# `export` faithfully writes the OLD value — twice in a row if asked twice. Measured
+# 2026-12-15 on standoff365/webmail1: a browser lane watched `calendar.webmail.example` render the
+# full authenticated UI off a fresh `.calendar.webmail.example sdcs`, while two consecutive
+# `cbh accounts export mail0` runs emitted the previous value and the wire arm kept
+# answering `no_sdc`. Three lanes that day wrote "the session is half-dead" into the
+# record when only the export was behind. The cure is not to guess — it is to say so.
+STALE_TOLERANCE_S = 5.0
+
+_COOKIE_STORES = (
+    "cookies.sqlite",                 # firefox
+    "Default/Network/Cookies",        # chromium, current layout
+    "Default/Cookies",
+    "Network/Cookies",
+    "Cookies",
+)
+
+
+def _profile_cookie_store(profile: Path):
+    """The newest cookie store inside a browser profile, or None if it holds none."""
+    """Returns a Path, or None when the profile holds no cookie store at all."""
+    found = [q for q in (profile / rel for rel in _COOKIE_STORES) if q.is_file()]
+    if not found:
+        return None
+    return max(found, key=lambda q: q.stat().st_mtime)
+
+
+def state_staleness(eng: Path, name: str) -> dict:
+    """Is the storage-state snapshot behind the live profile? Offline, reads no values.
+
+    Returns `{}` when the question cannot be asked (no snapshot, no profile, or a profile
+    with no cookie store — an in-memory/isolated lane, for instance). Otherwise reports
+    both mtimes, the gap in seconds, and `stale` when the profile's cookie store is the
+    newer of the two. `stale` means the snapshot is a snapshot: anything derived from it,
+    `cookies.txt` included, describes the session as it was, not as it is.
+    """
+    p = paths(eng, name)
+    state, profile = p["state"], p["profile"]
+    if not state.is_file() or not profile.is_dir():
+        return {}
+    store = _profile_cookie_store(profile)
+    if store is None:
+        return {}
+    s_m, p_m = state.stat().st_mtime, store.stat().st_mtime
+    # A snapshot written in the same moment as the store it came from is not behind it.
+    # Without this tolerance mail1 reported `stale` on a 0.1 s rounding gap on 2026-12-15,
+    # and a warning that fires on a healthy export is a warning nobody reads.
+    return {
+        "stale": (p_m - s_m) > STALE_TOLERANCE_S,
+        "behind_s": round(p_m - s_m, 1),
+        "state_mtime": _iso(s_m),
+        "profile_mtime": _iso(p_m),
+        "profile_store": store.name,
+    }
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+
+
 def export(eng: Path, name: str) -> dict:
     """storage state -> curl jar + {origin: {key: value}}. Returns counts, never values."""
     p = paths(eng, name)
@@ -206,8 +268,13 @@ def export(eng: Path, name: str) -> dict:
                                  encoding="utf-8")
     p["localstorage"].chmod(0o600)
     upsert(eng, name, exported=_now())
-    return {"cookies": len(cookies), "origins": len(ls),
-            "keys": sum(len(v) for v in ls.values())}
+    out = {"cookies": len(cookies), "origins": len(ls),
+           "keys": sum(len(v) for v in ls.values())}
+    # Say whether what we just wrote is the session or a photograph of it.
+    stale = state_staleness(eng, name)
+    if stale:
+        out["snapshot"] = stale
+    return out
 
 
 # --- freshness ---------------------------------------------------------------------
@@ -695,7 +762,24 @@ def main(argv: list[str] | None = None) -> int:
                   " `cbh sweep ... --canary-a <A> --canary-b <B>` reads it as the IDOR oracle")
             return 0
         if a.cmd == "export":
-            print(json.dumps(export(eng, a.name)))
+            counts = export(eng, a.name)
+            print(json.dumps(counts))
+            snap = counts.get("snapshot") or {}
+            if snap.get("stale"):
+                behind = snap.get("behind_s", 0)
+                print(
+                    f"WARNING: {a.name}'s browser-state.json is {behind:g}s BEHIND the live "
+                    f"profile's {snap.get('profile_store')} "
+                    f"(snapshot {snap.get('state_mtime')}, profile {snap.get('profile_mtime')}).\n"
+                    "  `export` re-serialises the SNAPSHOT, never the live profile, so the jar it "
+                    "just wrote describes the session as it WAS.\n"
+                    "  A cookie the browser minted since then -- an `sdc`/`sdcs` value above all -- "
+                    "is NOT in this jar, and an arm fired with it can answer `no_sdc`/`nosdc` while "
+                    "the session itself is healthy.\n"
+                    "  Do not read that as a dead session or an authorization wall. Re-save the "
+                    "state from the live lane (`scripts/browser-run`, `context.storageState()`), or "
+                    "work the host through the browser lane, whose fetch carries the real profile.",
+                    file=sys.stderr)
             return 0
         if a.cmd == "use":
             set_default(eng, a.name)

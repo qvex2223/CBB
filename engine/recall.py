@@ -49,6 +49,21 @@ def _method(row: Dict) -> str:
     for i, a in enumerate(req):
         if a in ("-X", "--request") and i + 1 < len(req):
             return req[i + 1].upper()
+    # `-I`/`--head` is a HEAD, and it has to be read BEFORE the data fallback: curl sends HEAD
+    # even when a body flag is also present, and only `-X` overrides it (handled above).
+    # Measured 2026-12-17 on standoff365/paywallet: without this branch every HEAD row in the
+    # audit was classified GET, and because `curl --head` writes the RESPONSE HEADER BLOCK to
+    # the output file, that row's `body_sha256` is a hash of headers, not of a body. A HEAD of
+    # `https://yookassa.ru/sca.php` (`audit.jsonl:5006`, 276 B) therefore entered
+    # `passive_authz.oracle_anon_write`'s before/after comparison as if it were a read of the
+    # object, and the sha could not match the real GET body (16 B, `4d7521dc0717`) -- so the
+    # oracle reported `POST /sca.php` as "a read of the object before and after shows the state
+    # CHANGED", the ONLY confirmed-change row in a 20-row ANON-WRITE list. The POST itself had
+    # answered byte-identically to the preceding GET (both `200 / 16 B / 4d7521dc0717`), i.e. it
+    # changed nothing. With HEAD classified correctly the row is excluded by that oracle's own
+    # `method == "GET"` filter and the phantom disappears.
+    if any(a in ("-I", "--head") for a in req):
+        return "HEAD"
     return "POST" if any(a in ("-d", "--data", "--data-raw", "--data-binary", "-F") for a in req) else "GET"
 
 

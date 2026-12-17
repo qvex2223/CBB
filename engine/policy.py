@@ -412,7 +412,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="cbh policy", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("draft", help="guess a policy per feature from a manifest (for review)")
-    d.add_argument("manifest")
+    d.add_argument("manifest", help="manifest.json, or audit:<engagement> to build one "
+                                    "from traffic already sent")
     d.add_argument("--feature", default="")
     d.add_argument("--out-dir", default="", help="write <feature>.json here (never overwrites)")
     c = sub.add_parser("check", help="validate a policy file or directory")
@@ -429,7 +430,17 @@ def main(argv=None) -> int:
     e.add_argument("--allow-draft", "--allow-draft-policy", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "draft":
-        manifest = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
+        # `audit:<engagement>` builds the manifest from traffic already sent, exactly as
+        # `cbh sweep audit:<engagement>` does. Without it a policy could only be drafted
+        # where an API manifest file already existed, which is why `cbh policy` was named in
+        # 0 worker briefs and run 0 times across session a7d5ea91 while the sweep reported
+        # PRINCIPAL-SAME-ANSWER rows that only a policy can grade.
+        if str(a.manifest).startswith("audit:"):
+            import sweep as sweep_mod  # noqa: PLC0415
+
+            manifest = sweep_mod.manifest_from_audit(str(a.manifest)[6:])
+        else:
+            manifest = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
         docs = draft(manifest, a.feature)
         if not a.out_dir:
             print(json.dumps(docs, indent=2, ensure_ascii=False))

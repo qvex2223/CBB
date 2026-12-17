@@ -222,6 +222,135 @@ def _ok(s) -> bool:
     return isinstance(s, int) and 200 <= s < 300
 
 
+# A JSON envelope that carries its OWN verdict. Webmail's product APIs answer HTTP 200 with
+# `{"status":403,"body":"user"}` in the body, so grading a write on the HTTP code alone reads
+# every refusal as a success. Measured 2026-12-15 on standoff365/webmail1: eight ANON-WRITE
+# rows (`vk.webmail.example/api/v1/user/security`, `user/emails/bind`, `e.webmail.example/api/v1/messages/move`
+# and siblings) were HTTP 200 wrapping an inner 403, i.e. refusals reported as anonymous writes.
+_INNER_STATUS_RE = re.compile(rb'"status"\s*:\s*(\d{3})\b')
+
+
+def inner_status(body) -> Optional[int]:
+    """The verdict a JSON envelope states about itself, if it states one."""
+    if not body:
+        return None
+    raw = body.encode("utf-8", "replace") if isinstance(body, str) else bytes(body)
+    if len(raw) > 65536 or b'"status"' not in raw:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        m = _INNER_STATUS_RE.search(raw[:4096])
+        doc = {"status": int(m.group(1))} if m else None
+    if not isinstance(doc, dict):
+        return None
+    v = doc.get("status")
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return v if 100 <= v <= 599 else None
+
+
+# An envelope states its verdict in whatever shape its product chose, and only one of those
+# shapes is an HTTP code. Measured 2026-12-16 on standoff365/webmail1: of 46 [ANON-WRITE]
+# rows, 38 were envelopes that had plainly refused — `{"status":"fail","code":"badparam"}`,
+# myteam's `{"status":{"code":40000,"reason":"Unknown method"}}`, wim's
+# `{"response":{"statusCode":330,"statusText":"Password/LoginId Required/Invalid"}}` — or
+# were not writes at all: a GIF tracking pixel and a `crossdomain.xml`. `inner_status` reads
+# only an integer HTTP-shaped `status`, so every one of them was graded as an anonymous write
+# that answered 200.
+_OK_WORDS = frozenset({"ok", "success", "succeeded", "done", "true", "1", "200"})
+# `<?xml` was in this list until 2026-12-16 and had to come out: a WebDAV `207
+# Multistatus` and a SOAP ack are XML documents and they ARE write acknowledgements
+# (cloud.webmail.example speaks WebDAV), so the magic reads the picture formats only.
+_IMAGE_MAGIC = (b"GIF8", b"\x89PNG", b"\xff\xd8\xff", b"RIFF")
+
+
+def _explicit_success(doc: dict) -> bool:
+    """Does the envelope state, in its own words, that the operation went through?"""
+    st = doc.get("status")
+    if isinstance(st, str) and st.strip().lower() in _OK_WORDS:
+        return True
+    if isinstance(st, bool) and st:
+        return True
+    if isinstance(st, dict) and isinstance(st.get("code"), int) and 20000 <= st["code"] < 30000:
+        return True
+    for k in ("body", "response", "result", "data"):
+        v = doc.get(k)
+        if isinstance(v, dict) and v and not any(
+                str(kk).lower() in ("error", "errors", "err") for kk in v):
+            return True
+        if isinstance(v, list) and v:
+            return True
+    return False
+
+
+def envelope_refused(body) -> Optional[str]:
+    """Why this body is not evidence of a write, or None when it may be one.
+
+    Narrowing only, and conservative: an envelope we cannot read returns None.
+    """
+    if not body:
+        return None
+    raw = body.encode("utf-8", "replace") if isinstance(body, str) else bytes(body)
+    head = raw[:16]
+    if any(head.startswith(m) for m in _IMAGE_MAGIC):
+        return "the response is not a write acknowledgement (image or XML document)"
+    if len(raw) > 262144:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - a non-JSON body is graded by the HTTP code alone
+        return None
+    if not isinstance(doc, dict):
+        return None
+    st = doc.get("status")
+    if isinstance(st, str) and st.strip().lower() not in _OK_WORDS:
+        return f'the envelope says status "{st.strip()[:40]}"'
+    if isinstance(st, dict):
+        code, reason = st.get("code"), str(st.get("reason") or "")[:60]
+        # myteam rapi: 20000 is the only success band; everything else carries a `reason`.
+        # `code >= 20000 and not (20000 <= code < 30000)` is exactly `code >= 30000`, so the
+        # low codes this product refuses with (`{"code":1000,"reason":"Unknown method"}`,
+        # `code:10000`) were read as successes. The success band is 20000..29999 and nothing
+        # else; 0 and 200 are let through because another product may mean OK by them.
+        if isinstance(code, int) and code not in (0, 200) and not (20000 <= code < 30000):
+            return f"the envelope says code {code}" + (f" ({reason})" if reason else "")
+        if reason and not isinstance(code, int):
+            return f"the envelope says {reason}"
+    resp = doc.get("response")
+    if isinstance(resp, dict):
+        sc = resp.get("statusCode")
+        if isinstance(sc, int) and sc >= 300:
+            return (f"the envelope says statusCode {sc}"
+                    + (f" ({str(resp.get('statusText'))[:40]})" if resp.get("statusText") else ""))
+    # An explicit success wins over a sibling error. Measured 2026-12-16:
+    # `{"status":"ok","body":{"renamed":1},"error":{"quota":"recount pending"}}` is a write
+    # that SUCCEEDED and reports an unrelated sub-operation, and the loop below dropped it
+    # outright -- the one shape in this pass that would have been a real anonymous write.
+    if _explicit_success(doc):
+        return None
+    for k in ("error", "errors", "err"):
+        v = doc.get(k)
+        if v in (None, "", [], {}, 0, False):
+            continue
+        if isinstance(v, (str, int)) or (isinstance(v, (list, dict)) and v):
+            return f"the envelope carries `{k}`: {str(v)[:60]}"
+    return None
+
+
+def effective_status(x: dict):
+    """The status to grade on: the envelope's own verdict when the transport said 2xx.
+
+    Only narrows -- an inner 2xx never promotes a transport failure, so a row the HTTP code
+    already refused stays refused.
+    """
+    st = x.get("status")
+    if not _ok(st):
+        return st
+    inner = inner_status(x.get("body"))
+    return inner if inner is not None else st
+
+
 def _is_anon(principal: Optional[str]) -> bool:
     return principal == ANONYMOUS
 
@@ -261,13 +390,82 @@ def load_canaries(path: Optional[Path]) -> Dict[str, str]:
     return out
 
 
-def canaries_in(text: str, registry: Dict[str, str]) -> Dict[str, List[str]]:
-    """{account: [markers found]} in a body: registry markers, then cbh-c-<acct>-<hex>."""
+# A cookie VALUE is not automatically a canary. The registry is built from the account
+# jars, and a jar holds non-secrets beside the session: a placeholder the site wrote as the
+# literal string `undefined`, a `k=v` crumb, an epoch, a counter. Such a value appears in
+# every JavaScript bundle on the internet, so matching it in a body says nothing about
+# whose object came back. Measured 2026-12-16 on standoff365/webmail1: mail0's jar carried
+# `undefined` (9 chars, so the >= 8 length floor passed it), and the pass reported 40
+# CANARY-CROSS findings at rank 100 — the whole top of the queue — on bodies whose only
+# crime was the word `undefined`. Attribution is unaffected: `load_principal_map` keeps
+# every value, because a weak value still identifies the jar that sent it.
+CANARY_PLACEHOLDERS = frozenset({
+    "undefined", "null", "none", "nil", "true", "false", "nan", "unknown", "anonymous",
+    "deleted", "disabled", "enabled", "default", "guest", "unauthorized", "forbidden",
+    "notfound", "not_found", "empty", "pending", "accepted", "rejected", "success",
+    "error", "failure", "unset", "0", "1", "-1",
+})
+MIN_WORD_CANARY = 16          # a letters-only value shorter than this is a word, not a secret
+MIN_DISTINCT_CHARS = 5        # `10111111111101` carries two
+
+
+def _epoch_like(token: str) -> bool:
+    """A unix timestamp in seconds or milliseconds, the commonest junk cookie there is."""
+    if not token.isdigit():
+        return False
+    n = int(token)
+    return (10 ** 9 <= n < 2 * 10 ** 9) or (10 ** 12 <= n < 2 * 10 ** 12)
+
+
+def canary_worthy(marker: str) -> bool:
+    """Is this value specific enough that finding it in a body means something?"""
+    m = (marker or "").strip()
+    if len(m) < 8:
+        return False
+    low = m.lower()
+    if low in CANARY_PLACEHOLDERS:
+        return False
+    try:
+        from urllib.parse import unquote  # noqa: PLC0415
+
+        decoded = unquote(m)
+    except Exception:  # noqa: BLE001
+        decoded = m
+    parts = [t for t in re.split(r"[^A-Za-z0-9]+", decoded) if t]
+    # `0%7C1795187060181` decodes to `0|<epoch ms>`: every part is junk, so the whole is.
+    if parts and all(t.lower() in CANARY_PLACEHOLDERS or _epoch_like(t) or len(t) < 3
+                     for t in parts):
+        return False
+    if _epoch_like(m):
+        return False
+    if m.isalpha() and len(m) < MIN_WORD_CANARY:
+        return False
+    if len(set(m)) < MIN_DISTINCT_CHARS:
+        return False
+    # `sota_next=1`: a named crumb whose value is one character states a setting, not an
+    # identity. The tail is stripped of `=` first: measured 2026-12-16, PADDED BASE64
+    # (`bWFpbDAtY2FuYXJ5LXZhbHVlLTEyMzQ1Njc4OQ==`) split to a tail of `"="` or `""` and
+    # every padded base64 secret in a registry was being thrown away as junk.
+    tail = m.split("=", 1)[1].strip().strip("=") if "=" in m else ""
+    if "=" in m and tail and len(tail) <= 2:
+        return False
+    return True
+
+
+def canaries_in(text: str, registry: Dict[str, str], *, curated: bool = False) -> Dict[str, List[str]]:
+    """{account: [markers found]} in a body: registry markers, then cbh-c-<acct>-<hex>.
+
+    A marker that is not `canary_worthy` is skipped: see the note above it. `curated=True`
+    turns that filter off, and the CLI sets it, because `load_canaries` reads a file a human
+    wrote: an explicit registration is the operator asserting this value identifies them,
+    and the heuristics have no business overruling it (measured 2026-12-16: `canary_worthy`
+    rejected `qvextestmark`, `cbhcanary` and `9f:3a:7b:2c:1d:0e`). The filter still applies
+    to the credential map, which is machine-derived from the jars and where the junk is."""
     found: Dict[str, List[str]] = defaultdict(list)
     if not text:
         return {}
     for marker, acct in registry.items():
-        if marker in text:
+        if marker in text and (curated or canary_worthy(marker)):
             found[acct].append(marker)
     for m in CANARY_RE.finditer(text):
         marker = m.group(0)
@@ -346,6 +544,32 @@ def _opaque_arg(arg: str) -> bool:
     return bool(re.search(r"[/\\]", val) or re.search(r"\.(txt|jar|pem|crt|key|cookies?)$", val, re.I))
 
 
+DATA_FLAGS = ("-d", "--data", "--data-raw", "--data-binary", "--data-urlencode",
+              "--form-string", "-F", "--form", "--json")
+
+
+# curl takes a short flag's value glued to it (`-b/tmp/mail0-jar.txt`), and `bbcurl`
+# records the argv exactly as it was sent. Until 2026-12-16 such a row matched no credential
+# rule at all and came out ANONYMOUS, so an authenticated lane's own response was read as
+# "an anonymous caller received mail0's data": measured on standoff365/webmail1,
+# `audit.jsonl.4:967` and `:968` were `-b<jar>` arms of a login differential and the pass
+# reported them as rank-100 CANARY-CROSS. Splitting the pair restores the `unknown:` verdict
+# a jar FILE deserves, and `_known` keeps it out of every cross-principal claim.
+GLUED_CRED_FLAGS = ("-b", "-u", "-E", "-H")
+
+
+def _split_glued_flags(req: List[str]) -> List[str]:
+    """`['-b/path']` -> `['-b', '/path']`, for every short flag that can carry a credential."""
+    out: List[str] = []
+    for a in req:
+        a = str(a)
+        if len(a) > 2 and a[0] == "-" and a[1] != "-" and a[:2] in GLUED_CRED_FLAGS:
+            out += [a[:2], a[2:]]
+        else:
+            out.append(a)
+    return out
+
+
 def principal_from_audit(row: dict) -> Optional[str]:
     """`fired_as` when present; anonymous when the recorded request carried no credential;
     None when the row cannot say (no `req`: e.g. a broker row from sweep)."""
@@ -360,6 +584,7 @@ def principal_from_audit(row: dict) -> Optional[str]:
     # (measured: 23 of 235 real rows in that one bucket, and a rank-70 CANARY-MIXED and a
     # rank-95 REPLAY-SAME-ANSWER made out of two correct answers).
     values, opaque = [], []
+    req = _split_glued_flags(req)
     for i, a in enumerate(req):
         arg = None
         if a in CURL_CRED_FLAGS and i + 1 < len(req):
@@ -385,14 +610,71 @@ def principal_from_audit(row: dict) -> Optional[str]:
         # it. `bbcurl` writes `fired_as`, which is the attribution that does work.
         fp = hashlib.sha256("\n".join(sorted(opaque)).encode()).hexdigest()[:10]
         return f"unknown:{fp}"
+    # A credential can travel in the request BODY, not only in a cookie or a header: on
+    # Webmail's product fronts `email=` plus the 156-char CSRF token in a form body IS the
+    # session. When that body came from a file (`--data-binary @mv.form`) the bytes are not
+    # in the audit row and are usually long deleted, so we cannot see whether it carried one.
+    # Such a row is INDETERMINATE, never anonymous. Measured 2026-12-15 on
+    # standoff365/webmail1: `e.webmail.example/api/v1/messages/move` and `/remove`
+    # (audit.jsonl.3:2860/:2861) were an authenticated lane deleting its own test letters, and
+    # being read as credential-free made them `[ANON-WRITE]` findings against the mailbox.
+    if _body_from_file(row):
+        return "unknown:body-not-captured"
+    if _credential_in_query(row):
+        return "unknown:credential-in-url"
     return ANONYMOUS
 
 
+# A credential can also travel in the URL's own query string, where no cookie or header flag
+# marks it. The audit scrubber replaces the VALUE (`?access_token=<redacted>`) but keeps the
+# key, so the key is the signal. Measured 2026-12-15 on standoff365/webmail1:
+# `e.webmail.example/api/v1/ab/contacts/add?access_token=<redacted>` and its `remove` sibling were
+# read as credential-free and reported as `[ANON-WRITE]` against the address book.
+CREDENTIAL_QUERY_KEYS = frozenset({
+    "access_token", "accesstoken", "token", "auth", "auth_token", "api_key", "apikey",
+    "key", "sdc", "sdcs", "ssdc", "mpop", "sid", "session", "session_id", "sessionid",
+    "aimsid", "secret", "password", "passwd", "pwd", "signature", "sig", "jwt", "bearer",
+    # A share link IS a credential: holding the unguessable value is the authorization, so
+    # a caller who sends one is not anonymous. Measured 2026-12-16 on standoff365/webmail1:
+    # `cloud.webmail.example/api/v2/folder?weblink=…` and `doc.webmail.example/api/v2/folder?weblink=…`
+    # answered 200 with the share OWNER's address in the body — by design, because the
+    # caller presented mail0's own weblink — and the pass read 24 of them as
+    # "mail0's object reached an anonymous caller" at rank 100.
+    # Narrowed 2026-12-16: `share`, `share_id`, `shareid` and `invite` are ordinary
+    # parameter names (a `share` flag, a row id) and reclassifying on them hides a caller
+    # that presented NO credential at all. Only the names whose VALUE is the unguessable
+    # token stay.
+    "weblink", "web_link", "share_token", "invite_token", "public_key", "publickey",
+})
+
+
+def _credential_in_query(row: dict) -> bool:
+    """Does any URL this row names carry a credential-bearing query key?"""
+    for u in (row.get("urls") or []):
+        q = urlsplit(str(u)).query
+        if not q:
+            continue
+        for part in q.replace(";", "&").split("&"):
+            k = part.split("=", 1)[0].strip().lower()
+            if k in CREDENTIAL_QUERY_KEYS:
+                return True
+    return False
+
+
+def _body_from_file(row: dict) -> bool:
+    """Did the request send a body this audit row does not contain?"""
+    req = row.get("req")
+    argv = req if isinstance(req, list) else (req or "").split() if isinstance(req, str) else []
+    for i, a in enumerate(argv):
+        a = str(a)
+        if a in DATA_FLAGS and i + 1 < len(argv) and str(argv[i + 1]).startswith("@"):
+            return True
+        if a.startswith("--data") and "=@" in a:
+            return True
+    return False
+
+
 # ------------------------------------------------------------------------- sources
-DATA_FLAGS = ("-d", "--data", "--data-raw", "--data-binary", "--data-urlencode",
-              "--form-string", "-F", "--form", "--json")
-
-
 def _sent_of_audit(row: dict) -> str:
     """The request body the audit row's argv carries, so an echo of it is not a leak."""
     req = row.get("req")
@@ -514,17 +796,53 @@ def _finding(kind: str, x: dict, why: str, evidence: List[dict], **extra) -> dic
     return row
 
 
-def oracle_canary(xs: List[dict], registry: Dict[str, str]) -> List[dict]:
+# What `responses.scrub_text` masks: an address, a phone number, a national id. A marker
+# outside these shapes cannot be the value behind a `<redacted>` in a recorded url.
+_PII_SHAPED_RE = re.compile(
+    r"(?i)(?:[^@\s]+@[^@\s]+\.[a-z]{2,}|\+?7\d{10}|8\d{10}|\d{12})")
+
+
+def _echo_unprovable(marker: str, x: dict) -> bool:
+    """Was the marker possibly sent in a part of the request the audit scrubber masked?
+
+    The echo guard above compares the marker against the recorded url, but that url was
+    PII-scrubbed on the way into the trail while the stored body was not scrubbed the same
+    way. Measured 2026-12-16 on standoff365/webmail1: `audit.jsonl.4:12081` asked
+    `touch.webmail.example/api/v1/messages/pushnotifications?email=<redacted>` and its body carried
+    `"email":{"error":"denied","value":"account0@webmail.example"}` — the endpoint echoed the
+    address the caller itself supplied, and with the url masked the pass read it as mail0's
+    object reaching an anonymous caller. When the url carries a redaction and the marker is
+    a value the scrubber redacts, echo and leak are indistinguishable, so no finding is
+    built: the row stays available for a fired comparison instead.
+    """
+    url = x.get("url") or ""
+    if responses.REDACTED not in url:
+        return False
+    # The first version of this guard built `email={marker}&login={marker}` and asked
+    # whether `scrub_text` changed it. It always did: the scrubber redacts by KEY NAME and
+    # never looks at the value, so the test reduced to "the url carries a redaction" and
+    # killed every canary oracle on 5116 of 78718 recorded urls -- a 20-hex-char canary
+    # nowhere near that url included. What it has to ask instead is whether THIS MARKER is
+    # the kind of value the scrubber hides, because only then can the redaction in the url
+    # be the marker the caller itself sent.
+    return bool(_PII_SHAPED_RE.fullmatch(marker.strip()))
+
+
+def oracle_canary(xs: List[dict], registry: Dict[str, str], *, curated: bool = False) -> List[dict]:
     out, seen = [], set()
     by_fp: Dict[str, Dict[str, dict]] = defaultdict(dict)
     for x in xs:
         p = x["principal"]
         if p is None or not x["body"]:
             continue
-        found = canaries_in(x["body"], registry)
+        found = canaries_in(x["body"], registry, curated=curated)
         for acct, markers in found.items():
             if any(m in x["url"] or m in (x.get("sent") or "") for m in markers):
                 continue  # the caller sent the marker itself: reflection, not a leak
+            if any(_echo_unprovable(m, x) for m in markers):
+                continue  # the url that would prove the echo was redacted before we saw it
+            if _credential_mint(x["url"]):
+                continue  # a login request carries the caller's own name: see the note above
             if _known(p) and acct != p:
                 key = ("CANARY-CROSS", object_key(x["url"]), x["method"], p, acct)
                 if key in seen:
@@ -550,12 +868,12 @@ def oracle_canary(xs: List[dict], registry: Dict[str, str]) -> List[dict]:
     return out
 
 
-def _owned_by(xs: List[dict], registry: Dict[str, str]) -> Dict[str, set]:
+def _owned_by(xs: List[dict], registry: Dict[str, str], *, curated: bool = False) -> Dict[str, set]:
     """object -> principals whose own canary came back on a 2xx read of it."""
     own: Dict[str, set] = defaultdict(set)
     for x in xs:
         if x["method"] in READ_METHODS and _ok(x["status"]) and _known(x["principal"]):
-            if x["principal"] in canaries_in(x["body"], registry):
+            if x["principal"] in canaries_in(x["body"], registry, curated=curated):
                 own[object_key(x["url"])].add(x["principal"])
     return own
 
@@ -573,7 +891,20 @@ def oracle_existence(xs: List[dict]) -> List[dict]:
         if "{id}" not in route:
             continue
         per[(x["principal"], x["method"], route)][x["status"]].append(x)
-        if not _is_anon(x["principal"]):
+        # EXISTENCE-DIFF compares two principals, so each leg must BE a principal.
+        # `_known` excludes `unknown:` (an opaque credential such as `-b jar.txt`, which
+        # names a file two lanes can share) and the anonymous arm. Until 2026-12-15 this
+        # used `_is_anon` alone, so a credential-FREE arm whose only header matched
+        # CRED_HEADER_RE was fingerprinted as a principal and paired against a real
+        # account: `notes.webmail.example` rows audit.jsonl.3:10224/:10231 and :10194/:10196 were
+        # published as "same object, 403 for one principal and 404 for another", which
+        # became a 100 000 RUB lead. The 403 legs carried no `-b` at all -- they were the
+        # no-credential controls. A 403-vs-404 split between a credentialed arm and a
+        # credential-free one is the ordinary CSRF/session rung, not a boundary.
+        # Both conditions: `_known` alone is True for "anonymous" (it only rejects the
+        # `unlabelled:`/`unknown:` prefixes), so using it by itself put the credential-free
+        # arm straight back into the comparison this guard exists to keep it out of.
+        if _known(x["principal"]) and not _is_anon(x["principal"]):
             obj[(object_key(x["url"]), x["method"])][x["status"]].append(x)
     for (p, method, route), st in per.items():
         forb = {object_key(x["url"]) for x in st.get(403, [])}
@@ -606,9 +937,10 @@ def oracle_existence(xs: List[dict]) -> List[dict]:
     return out
 
 
-def oracle_write_split(xs: List[dict], registry: Dict[str, str]) -> Tuple[List[dict], List[dict]]:
+def oracle_write_split(xs: List[dict], registry: Dict[str, str], *,
+                       curated: bool = False) -> Tuple[List[dict], List[dict]]:
     """(findings, suppressed). Same principal, same object: DELETE refused, write 2xx."""
-    own = _owned_by(xs, registry)
+    own = _owned_by(xs, registry, curated=curated)
     grid: Dict[tuple, Dict[str, List[dict]]] = defaultdict(lambda: defaultdict(list))
     for x in xs:
         if x["principal"] is None:
@@ -640,11 +972,59 @@ def oracle_write_split(xs: List[dict], registry: Dict[str, str]) -> Tuple[List[d
     return out, suppressed
 
 
+# A POST is not automatically a write. These products dispatch READS over POST
+# (`omicron/get`, `pushauth/info`, `idm/provider/list`, `docs/.../search`), so calling such a
+# row an anonymous WRITE overstates what was seen: the claim it can carry is anonymous
+# READ access. Measured 2026-12-16 on standoff365/webmail1: 4 of the 5 surviving [ANON-WRITE]
+# rows were read-shaped RPCs. They are kept — an unauthenticated read of an internal
+# endpoint is worth a lane — but ranked below a row that may really have written.
+READ_SHAPED_RPC_RE = re.compile(
+    r"(?i)(?:^|[/_.-])(get|list|search|info|query|count|fetch|read|"
+    r"suggest|resolve|lookup)s?/?$")
+# `status|state|config|settings|check|login|auth` were in this alternation until 2026-12-16:
+# `POST /api/v1/account/settings`, `/user/security/state`, `/payment/check` and
+# `/session/login` are all WRITES and were being demoted 25 ranks as reads.
+
+
+# A path that NAMES A FILE is served, not written. Removing `<?xml` from the image magic
+# (it was killing WebDAV and SOAP acks) brought back `POST swa.webmail.example/crossdomain.xml` as an
+# anonymous write: a static policy file answers 200 to any method, and no write happened.
+STATIC_ASSET_RE = re.compile(r"(?i)\.(xml|txt|js|mjs|css|ico|gif|png|jpe?g|svg|woff2?|map|html?)$")
+# Logging in is the one write every anonymous caller is MEANT to be able to make: the
+# credential is what the request creates, so `no credentials, POST answered 200` states the
+# feature. Measured 2026-12-16: `u.internal.myteam.webmail.example/wim/auth/clientLogin`. The same
+# route cannot carry a canary claim either -- the caller supplies its own login name in a body
+# the audit row does not keep, so an echo and a leak are the same bytes.
+CREDENTIAL_MINT_RE = re.compile(
+    r"(?i)(?:^|[/_.-])(login|signin|logon|authenticate|clientlogin|token|oauth|session"
+    r"|register|signup)s?(?:/|$)")
+
+
+def _credential_mint(url: str) -> bool:
+    return bool(CREDENTIAL_MINT_RE.search(urlsplit(url).path))
+
+
+def _static_asset(url: str) -> bool:
+    return bool(STATIC_ASSET_RE.search(urlsplit(url).path))
+
+
+def _read_shaped(url: str) -> bool:
+    return bool(READ_SHAPED_RPC_RE.search(urlsplit(url).path.rstrip("/")))
+
+
 def oracle_anon_write(xs: List[dict]) -> List[dict]:
     out, seen = [], set()
     for i, x in enumerate(xs):
-        if not _is_anon(x["principal"]) or x["method"] not in WRITE_METHODS or not _ok(x["status"]):
+        if _static_asset(x["url"]) or _credential_mint(x["url"]):
             continue
+        if not _is_anon(x["principal"]) or x["method"] not in WRITE_METHODS:
+            continue
+        eff = effective_status(x)
+        if not _ok(eff):
+            continue  # HTTP 200 wrapping an inner 4xx/5xx is a refusal, not an anonymous write
+        refused = envelope_refused(x.get("body"))
+        if refused:
+            continue  # see `envelope_refused`: 38 of 46 rows were this
         if ANON_FLOW_RE.search(urlsplit(x["url"]).path):
             continue
         key = (object_key(x["url"]), x["method"])
@@ -663,14 +1043,19 @@ def oracle_anon_write(xs: List[dict]) -> List[dict]:
             changed = before[-1]["sha"] != after[0]["sha"] or not _ok(after[0]["status"])
             observed = bool(changed)
             ev += [before[-1], after[0]]
+        read_shaped = _read_shaped(x["url"])
         out.append(_finding(
             "ANON-WRITE", x,
             f"no credentials, {x['method']} answered {x['status']}"
+            + (" — the path is read-shaped, so what this shows is an anonymous READ of the "
+               "endpoint, not a proven write" if read_shaped else "")
+            + (f" (envelope status {eff})" if eff != x["status"] else "")
             + ("; a read of the object before and after shows the state CHANGED" if observed
                else "; the read before and after are identical — check whether it persisted"
                if observed is False else "; no before/after read captured to confirm the change"),
-            ev, state_change_observed=observed,
-            rank=KIND_RANK["ANON-WRITE"] + (5 if observed else -20 if observed is False else 0)))
+            ev, state_change_observed=observed, read_shaped=read_shaped,
+            rank=KIND_RANK["ANON-WRITE"] + (5 if observed else -20 if observed is False else 0)
+            - (25 if read_shaped else 0)))
     return out
 
 
@@ -681,13 +1066,25 @@ def oracle_retest(xs: List[dict], covered: set) -> List[dict]:
         p = x["principal"]
         if p is None or _is_anon(p) or not _ok(x["status"]):
             continue
+        # A principal we cannot read by name is not evidence that only ONE principal was
+        # seen. `-b jar.txt` names a FILE, so every credentialed row fired that way lands
+        # in one `unknown:<fp>` bucket whatever session the jar held; the other oracles
+        # already exclude those through `_known`, but this queue counted the bucket as a
+        # principal and so reported "captured for one principal only" for routes that were
+        # in fact measured for two. Measured 2026-12-15 on webmail1: all 295 rows carried
+        # the single bucket `unknown:e21e6ad2aa`, 0 of 295 survived triage, and a lane
+        # spent 24 requests re-measuring boundaries the record already held. Rows with a
+        # real `fired_as` (bbcurl writes it from CBH_ACCOUNT, which `bbarm --account` and
+        # `browser-run --account` export) are unaffected.
+        if not _known(p):
+            continue
         route = recall.route_of(x["url"])
         if "{id}" not in route and not object_query(x["url"]):
             continue  # no object reference: nothing for a second principal to steal
         seen[(route, x["method"])].setdefault(p, x)
     rows = []
     for (route, method), by_p in seen.items():
-        others = {x["principal"] for x in xs if x["principal"] is not None
+        others = {x["principal"] for x in xs if _known(x["principal"])
                   and recall.route_of(x["url"]) == route and x["method"] == method}
         if len(by_p) == 1 and len(others) == 1 and (route, method) not in covered:
             p, x = next(iter(by_p.items()))
@@ -696,10 +1093,10 @@ def oracle_retest(xs: List[dict], covered: set) -> List[dict]:
     return rows
 
 
-def scan(xs: List[dict], registry: Dict[str, str]) -> dict:
-    findings = oracle_canary(xs, registry)
+def scan(xs: List[dict], registry: Dict[str, str], *, curated: bool = False) -> dict:
+    findings = oracle_canary(xs, registry, curated=curated)
     findings += oracle_existence(xs)
-    ws, suppressed = oracle_write_split(xs, registry)
+    ws, suppressed = oracle_write_split(xs, registry, curated=curated)
     findings += ws
     findings += oracle_anon_write(xs)
     # An object the trail shows answered 2xx to an ANONYMOUS caller was never behind an
@@ -1013,7 +1410,8 @@ def main(argv=None) -> int:
     pmap = load_principal_map(Path(a.principals) if a.principals else None, eng)
     xs = collect(a.source or ["audit"], engagement=a.engagement, memdir=a.memory_dir or None,
                  since=a.since, host=a.host, pmap=pmap)
-    res = scan(xs, registry)
+    # The CLI's registry comes from `load_canaries`, a file a human curated: curated=True.
+    res = scan(xs, registry, curated=bool(registry))
     res["canary_registry"] = str(canary_file) if canary_file else None
     if a.replay:
         if eng is not None:

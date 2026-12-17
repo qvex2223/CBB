@@ -675,6 +675,18 @@ def main(argv=None) -> int:
             if pol is not None:
                 print(f"policy: {len(pol['rules'])} rule(s) from {src}"
                       + ("  [DRAFT — a guess, not a confirmed policy]" if pol["draft"] else ""))
+        if pol is None and src is not None and not src.exists():
+            # An authorization anomaly with no policy behind it is reported UNGRADED, and
+            # until 2026-12-16 nothing said so: `cbh policy` was named in 0 briefs and run 0
+            # times across session a7d5ea91, because no output ever asked for it. The sweep
+            # is where the gap shows, so the sweep names the file to write.
+            print(f"policy: none — {src} does not exist, so every PRINCIPAL-SAME-ANSWER and "
+                  f"IDENTITY-HEADER-HONOURED row below is UNGRADED (is that answer allowed for "
+                  f"that principal, or is it the bug?).", file=sys.stderr)
+            src_arg = a.manifest or f"audit:{a.from_audit or ''}"
+            print(f"        `cbh policy draft {src_arg} --out-dir {src}` writes one per "
+                  f"feature from this manifest; the operator confirms it before it grades "
+                  f"anything (a `draft` policy is refused by default).", file=sys.stderr)
     res = run(manifest, axes=[x for x in a.axes.split(",") if x] or None,
               hosts=[x for x in a.hosts.split(",") if x] or None,
               limit=a.limit, dry_run=a.dry_run, insecure=a.insecure, canaries=canaries, policy=pol, rare_top=a.rare)
