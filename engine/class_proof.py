@@ -683,11 +683,13 @@ def _oob(ctx: Ctx) -> tuple[bool, str]:
     hits = _oob_hits(ctx)
     if hits:
         return True, f"OOB hit log beside the finding: {hits[0].name}"
-    return False, ("no OOB hit log. The effect here is a request the TARGET makes, and "
-                   "the response that triggered it cannot witness it: run "
-                   "`python3 scripts/oob-responder.py --port <p> --log <dir>/oob.jsonl` on "
-                   "a host the target can reach, hand the app that URL, and save the hit "
-                   "log next to the finding. Check the programme permits OOB first")
+    return False, ("no OOB hit log. The effect here is a request the TARGET makes, and the "
+                   "response that triggered it cannot witness it. A sink is armed per "
+                   "engagement: `cbh oob marker --engagement <eng>` prints the payloads and "
+                   "the listener command, `cbh oob hits --engagement <eng> --copy-to "
+                   "<finding dir>` puts the log here under the name this gate looks for. "
+                   "`cbh oob` refuses an engagement whose own files ban out-of-band traffic, "
+                   "so the programme check is already in code")
 
 
 def _lfi(ctx: Ctx) -> tuple[bool, str]:

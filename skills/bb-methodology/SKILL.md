@@ -202,7 +202,7 @@ Before pushing back with "I think we're done because X," do this:
 | Discovery: Fuzz | `ffuf -ac` + `cewl` custom wordlist | Auto-calibrate filtering + target-specific words beat generic lists |
 | Discovery: XSS | `kxss` -> `dalfox` | Filter (which params reflect?) -> scan (only reflective params) |
 | Discovery: SQLi | `ghauri` | Modern blind SQLi on ID-like parameters |
-| Discovery: SSRF | `interactsh-client` | Self-hosted OOB listener for blind SSRF/XXE/RCE |
+| Discovery: SSRF | `cbh oob marker --engagement <eng>` | Our own OOB sink (interactsh + `oob-responder.py` on a VPS we control) for blind SSRF/XXE/RCE; it prints the payloads and the `interactsh-client` line. Never a public `oast.*` server |
 | Discovery: WAF | `wafw00f` -> `whatwaf` | Identify WAF vendor -> test bypass techniques |
 | Exploit: 403 | `byp4xx` or `nomore403` | 20+ bypass techniques automated |
 | Exploit: Takeover | `subzy` | Checks CNAME against 70+ vulnerable services |

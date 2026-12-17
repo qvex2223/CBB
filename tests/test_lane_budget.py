@@ -121,3 +121,45 @@ class MarkKeepsTheCount(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProgressLineIsAFactNotAnOrder(unittest.TestCase):
+    """2026-12-17: every 5th call of a lane carries one line of its own counter, as
+    additionalContext, so the lane can see how much of its budget it has spent."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_every_fifth_call_carries_the_counter(self):
+        env = {"CBH_LANE_BUDGET": "60"}
+        out = [LB.evaluate(WORKER, env, self.d, now=1000.0 + 60 * i) for i in range(10)]
+        lines = [(i + 1, p) for i, (deny, p) in enumerate(out) if p]
+        self.assertEqual([n for n, _ in lines], [5, 10])
+        self.assertEqual(lines[0][1], "lane: 5 of ~60 tool calls used; 4 min since its first call.")
+        self.assertTrue(all(deny is None for deny, _ in out))
+
+    def test_past_the_budget_says_by_how_much(self):
+        env = {"CBH_LANE_BUDGET": "4", "CBH_LANE_CHECKPOINT": "1"}
+        out = [LB.evaluate(WORKER, env, self.d, now=1000.0) for _ in range(10)]
+        self.assertIn("6 past it", out[9][1])
+
+    def test_the_checkpoint_deny_wins_over_the_line(self):
+        env = {"CBH_LANE_BUDGET": "10", "CBH_LANE_CHECKPOINT": "0.5"}
+        out = [LB.evaluate(WORKER, env, self.d, now=1000.0) for _ in range(5)]
+        self.assertIsNotNone(out[4][0])
+        self.assertIsNone(out[4][1])
+
+    def test_off_and_the_orchestrator_get_nothing(self):
+        env = {"CBH_LANE_BUDGET": "60", "CBH_LANE_PROGRESS_EVERY": "0"}
+        self.assertTrue(all(p is None for _, p in
+                            (LB.evaluate(WORKER, env, self.d) for _ in range(10))))
+        orch = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+        self.assertEqual(LB.evaluate(orch, {"CBH_LANE_BUDGET": "60"}, self.d), (None, None))
+
+    def test_decide_keeps_its_old_contract(self):
+        env = {"CBH_LANE_BUDGET": "60"}
+        self.assertEqual([LB.decide(WORKER, env, self.d) for _ in range(5)], [None] * 5)

@@ -360,8 +360,8 @@ def answer_never_moved(spec: Dict, project: Optional[Path]) -> Optional[Dict]:
     if res is not None:
         # `constant_field_alert` still filters by SUBSTRING, so host+path is a PREFIX match and
         # a shallow route borrows a deeper route's corpus. Measured 2026-12-17 on
-        # standoff365/paywallet: a claim whose spec fires `https://yookassa.ru/integration/`
-        # was KILLED off 60 captures of `https://yookassa.ru/integration/simplepay/shop/info`
+        # standoff365/paywallet: a claim whose spec fires `https://paycheckout.ru/integration/`
+        # was KILLED off 60 captures of `https://paycheckout.ru/integration/simplepay/shop/info`
         # -- a different application, whose constant `success` field the claim does not have
         # and never relied on. The 2026-11-27 fix added the host and stopped the cross-HOST
         # case; this stops the same error one level down, on the path. A corpus for a route the

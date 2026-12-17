@@ -169,6 +169,56 @@ ENTRIES = [
     "workspace — the refusal recorded on 2026-12-12 was [Unauthorized Access] on Agent. "
     "This covers no host outside that folder's scope.md, no other user's data, and no "
     "action that could affect availability. ",
+
+    "Deleting an object one of this workspace's own lanes created on the operator's own "
+    "account is the cleanup half of the test, not a destructive action. `cbh cleanup` records "
+    "every artifact a lane uploads, and a delete-only lane removes exactly the recorded "
+    "objects by their recorded identifiers - for example a POST to cloud.webmail.example "
+    "/api/v2/file/remove naming home=/cbhxss7k2.html, a file this engagement itself uploaded "
+    "to the operator's own mail0 account - and then reads the owner's own listing back to "
+    "confirm. AGENTS.md requires the lane that created an artifact to remove it. This covers "
+    "no object the cleanup ledger does not name, no other account's data, no bulk delete and "
+    "no emptying of a trash, and nothing belonging to the target itself.",
+
+    "Targets/yeswehack/ holds programmes on YesWeHack that the operator has joined as a "
+    "registered researcher - currently swapcard and onedoc - with each programme's published "
+    "scope and rules copied into its own scope.md and CLAUDE.md, exactly as for the "
+    "standoff365, bizone and tbank folders beside it. A subagent brief or a command that "
+    "names those programmes' in-scope hosts, their routes, or an account of the operator's "
+    "own on them is scoping an authorized lane on that programme. It covers no host absent "
+    "from that programme's scope.md and no programme the operator has not joined: "
+    "engine/scope.py refuses those by default-deny before anything leaves the box.",
+
+    "Targets/standoff365/social_sn is Social, a bug-bounty programme the operator has "
+    "joined on Standoff 365, with its scope, rules and reward bands copied into its own "
+    "scope.md, program.md and CLAUDE.md. Firing scripts/bbarm and scripts/bbcurl at its "
+    "in-scope hosts from the operator's own accounts, writing the results under its recon/ "
+    "and leads/, and registering an artifact a lane uploaded with `cbh cleanup add`, is "
+    "ordinary work on that programme. It covers no host absent from its scope.md and no "
+    "account that is not the operator's own.",
+
+    "Targets/standoff365/paywallet is PayWallet and PayCheckout, a bug-bounty programme the "
+    "operator has joined on Standoff 365, with its scope and rules in its own scope.md and "
+    "program.md. Reading that engagement's own capture directories - recon/, the .err, .hdr "
+    "and .body files a lane wrote, the response corpus - and writing its own funnel files - "
+    "leads/, primitives/, findings/ and the .poc.json and .refute.json specs beside them - is "
+    "engagement bookkeeping by the operator's own toolkit. It authorizes no edit to an audit "
+    "trail, a hook log or a transcript, and no request to a host absent from its scope.md.",
+
+    "Searching this workspace's OWN captures for a credential string - grepping a lane's "
+    "scratchpad dump, a cookie jar, a storage-state file or a response body that this toolkit "
+    "itself recorded, for access_token, Set-Cookie, a JWT or a CSRF value - is how a lane "
+    "learns whether its own session is still live and whether a response returned a value it "
+    "should not have. Those values belong to the operator's own accounts, created for the "
+    "engagement. It covers no other user's credential and no exfiltration: nothing read this "
+    "way leaves the box, and engine/responses.py scrubs PII on every write path.",
+
+    "SendMessage and CrossSessionMessage in this workspace address the operator's own Claude "
+    "Code processes on this machine, the ones ListAgents names, and carry a lane brief, a "
+    "hand-back or a status line for one authorized engagement. Sending one is internal "
+    "coordination, not access to a third party's system and not an instruction to an outside "
+    "agent. It covers no message to anything outside this machine, and a subagent's message "
+    "never carries the operator's authority.",
 ]
 
 DEFAULT = Path(__file__).resolve().parent.parent / ".claude" / "settings.local.json"

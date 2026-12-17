@@ -237,3 +237,61 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelFallbackIsFiled(unittest.TestCase):
+    """2026-12-17: a lane the cyber filter moved to a weaker model mid-run. Two real cases in
+    the workspace history (2026-11-19 subagent 5.5 -> 4.8, 2026-11-23 orchestrator 5.5 -> 5
+    right after "Мой предыдущий ответ остановил классификатор безопасности")."""
+
+    @staticmethod
+    def _a(model, ts, text="x"):
+        return json.dumps({"type": "assistant", "timestamp": ts,
+                           "message": {"model": model, "content": [{"type": "text", "text": text}]}})
+
+    def _scan(self, lines, name="agent-abc.jsonl"):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name); sub = d / "s" / "subagents"; sub.mkdir(parents=True)
+        f = sub / name
+        f.write_text("\n".join(lines) + "\n")
+        G.scan_file(f, 0, d, max_age_days=0)
+        return [r for r in G.load(d) if r.get("gate") == "model"]
+
+    def test_a_downgrade_is_one_row_with_the_reopen_remedy(self):
+        brief = json.dumps({"type": "user", "message": {"content":
+                            "ENGAGEMENT: read Targets/PROJECTS.md, then CBH_PROJECT=standoff365/acmeshop"}})
+        rows = self._scan([brief, self._a("claude-opus-5-5", "2026-11-19T10:50:40Z"),
+                           self._a("claude-opus-4-8", "2026-11-19T10:56:27Z"),
+                           self._a("claude-opus-4-8", "2026-11-19T10:57:00Z")])
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(r["reason"], "claude-opus-5-5 -> claude-opus-4-8")
+        self.assertEqual(r["first_seen"], "2026-11-19T10:56:27")
+        self.assertEqual(r["engagement"], "standoff365/acmeshop")
+        self.assertIn("cbh leads reopen", r["remedy"])
+        self.assertEqual(r["actor"], "subagent")
+
+    def test_an_upgrade_and_the_operators_own_model_command_are_not(self):
+        cmd = json.dumps({"type": "user", "message": {"content":
+                          "<command-name>/model</command-name>"}})
+        self.assertEqual(self._scan([self._a("claude-opus-5", "2026-12-01T00:00:00Z"),
+                                     self._a("claude-opus-5-5", "2026-12-01T00:01:00Z")]), [])
+        self.assertEqual(self._scan([self._a("claude-opus-5-5", "2026-12-01T00:00:00Z"), cmd,
+                                     self._a("claude-opus-5", "2026-12-01T00:01:00Z")]), [])
+
+    def test_a_quoted_model_in_a_tool_result_is_not_a_switch(self):
+        quoted = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result",
+                             "content": '{"type":"assistant","model":"claude-opus-4-8"}'}]}})
+        self.assertEqual(self._scan([self._a("claude-opus-5-5", "2026-12-01T00:00:00Z"), quoted,
+                                     self._a("claude-opus-5-5", "2026-12-01T00:01:00Z")]), [])
+
+    def test_synthetic_rows_do_not_reset_the_model(self):
+        rows = self._scan([self._a("claude-opus-5-5", "2026-12-01T00:00:00Z"),
+                           self._a("<synthetic>", "2026-12-01T00:00:30Z"),
+                           self._a("claude-opus-5-5", "2026-12-01T00:01:00Z")])
+        self.assertEqual(rows, [])
+
+    def test_the_index_file_is_not_an_engagement(self):
+        self.assertEqual(G.engagement_of("Targets/PROJECTS.md"), "")
+        self.assertEqual(G.engagement_of("Targets/PROJECTS.md and Targets/standoff365/bluemart/x"),
+                         "standoff365/bluemart")

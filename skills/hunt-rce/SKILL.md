@@ -93,7 +93,7 @@ window.location = userControlled  // URL scheme bypass → JS execution
 
 8. **Test OAuth redirect URI and URL scheme handlers.** Mobile apps processing `javascript:` or `intent://` URIs via OAuth redirect may execute JavaScript. Try `javascript:alert(document.cookie)` and custom scheme URIs.
 
-9. **Verify with out-of-band callbacks.** Never rely solely on visible output. Use Burp Collaborator, interactsh, or `canarytokens.org` DNS tokens. Blind RCE is common in backend processors.
+9. **Verify with out-of-band callbacks.** Never rely solely on visible output. Use our own sink: `cbh oob marker --engagement <eng>`. Not a public `oast.*` server and not `canarytokens.org` — both log the engagement's hostnames for a third party. Blind RCE is common in backend processors.
 
 10. **Chain privileges.** A low-severity misconfiguration (editor role, CSRF, path traversal) combined with an RCE primitive equals critical. Always ask: "what can I reach from here?"
 

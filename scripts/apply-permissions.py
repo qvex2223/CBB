@@ -66,6 +66,8 @@ ALLOW = [
     "Bash(python3 -m cbh.cli *)",     # the CLI invoked as a module, 42 hits
     "Bash(./scripts/cbh *)", "Bash(scripts/cbh *)",
     "Bash(claude --version*)", "Bash(ip route*)",
+    # `cbh autohunt` prints the wave; refused on tbank/autoru 2026-12-11
+    "Bash(cbh autohunt*)",
 ]
 
 DENY = [

@@ -54,7 +54,7 @@ def _method(row: Dict) -> str:
     # Measured 2026-12-17 on standoff365/paywallet: without this branch every HEAD row in the
     # audit was classified GET, and because `curl --head` writes the RESPONSE HEADER BLOCK to
     # the output file, that row's `body_sha256` is a hash of headers, not of a body. A HEAD of
-    # `https://yookassa.ru/sca.php` (`audit.jsonl:5006`, 276 B) therefore entered
+    # `https://paycheckout.ru/sca.php` (`audit.jsonl:5006`, 276 B) therefore entered
     # `passive_authz.oracle_anon_write`'s before/after comparison as if it were a read of the
     # object, and the sha could not match the real GET body (16 B, `4d7521dc0717`) -- so the
     # oracle reported `POST /sca.php` as "a read of the object before and after shows the state

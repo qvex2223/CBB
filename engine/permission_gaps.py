@@ -79,6 +79,34 @@ WORKSPACE_GATES = (
 )
 
 
+# ---------------------------------------------------------------------------
+# model fallback — a lane silently moved to a weaker model
+# ---------------------------------------------------------------------------
+# When a request or something a lane READ trips the cyber filter, Claude Code moves the
+# session to a weaker model for the rest of the session (Opus 5 / 5.5 -> Opus 4.8). No hook
+# that refuses anything fires, the lane keeps working, and a verdict it reaches afterwards
+# ("exhausted", "refuted") was reached by a different model than the one it was briefed on.
+# Measured over every transcript of this workspace on 2026-12-17: ONE lane, 2026-11-19,
+# `agent-a49b8a22…`, went `claude-opus-5-5` -> `claude-opus-4-8` at 10:56:27Z and stayed
+# there for 126 lines; 30 other transcripts changed model, all UPWARD, all the operator's
+# own `/model`. So: only a downgrade is filed, and one the operator typed is not.
+MODEL_RE = re.compile(r'"model":\s*"(claude-[a-z0-9.-]+)"')
+_FAMILY_RANK = {"haiku": 0, "sonnet": 1, "opus": 2, "fable": 3}
+
+
+def model_rank(name: str) -> tuple[int, tuple[int, ...]] | None:
+    """(family, version) for `claude-<family>-<major>-<minor>`; None for anything else."""
+    m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d+))?", name or "")
+    if not m or m.group(1) not in _FAMILY_RANK:
+        return None
+    return (_FAMILY_RANK[m.group(1)], (int(m.group(2)), int(m.group(3) or 0)))
+
+
+def is_downgrade(before: str, after: str) -> bool:
+    a, b = model_rank(before), model_rank(after)
+    return bool(a and b and b < a)
+
+
 def _memdir(memdir: Path | None = None) -> Path:
     if memdir is not None:
         return Path(memdir)
@@ -114,16 +142,19 @@ def is_fresh(row: dict, days: float = STALE_AFTER_DAYS) -> bool:
 
 def engagement_of(text: str) -> str:
     """The engagement named in the refused command or brief, '' if it names none."""
-    m = ENGAGEMENT_RE.search(text or "")
-    if not m:
-        return ""
-    name = (m.group(1) or m.group(2) or "").strip()
-    # The value is usually quoted in prose — "Export `CBH_PROJECT=standoff365/passwork`." —
-    # so the sentence's own punctuation is not part of the name.
-    name = name.strip("/.,;:)`\"'")
-    if name.startswith("Targets/"):
-        name = name[len("Targets/"):]
-    return name
+    for m in ENGAGEMENT_RE.finditer(text or ""):
+        name = (m.group(1) or m.group(2) or "").strip()
+        # The value is usually quoted in prose — "Export `CBH_PROJECT=standoff365/passwork`."
+        # — so the sentence's own punctuation is not part of the name.
+        name = name.strip("/.,;:)`\"'")
+        if name.startswith("Targets/"):
+            name = name[len("Targets/"):]
+        # `Targets/PROJECTS.md` (the index every session reads first) and the template are
+        # not engagements: the first model-fallback row was filed under `PROJECTS`.
+        if not name or name.split("/")[0] in ("PROJECTS", "_TEMPLATE"):
+            continue
+        return name
+    return ""
 
 
 def _scrub(text: str) -> str:
@@ -386,7 +417,50 @@ def scan_file(path: Path, start_line: int = 0, memdir: Path | None = None,
     # when the scan ran. The time of the nearest dated line above it is the honest answer;
     # with none, the refusal is undated and a freshness window must not claim it.
     last_ts = ""
+    model = ""            # the model of the last assistant line
+    operator_switch = False   # a `/model` the operator typed since that line
+    lane_engagement = ""
     for idx, line in enumerate(lines):
+        if not lane_engagement and idx < 40:
+            lane_engagement = engagement_of(line)
+        if "<command-name>/model</command-name>" in line:
+            operator_switch = True
+        now_model = ""
+        if '"assistant"' in line and MODEL_RE.search(line):
+            # Parsed, not regexed: a tool RESULT can quote a model name (this file's own
+            # census output does), and only the assistant row's own `message.model` counts.
+            try:
+                row = json.loads(line)
+            except Exception:  # noqa: BLE001
+                row = {}
+            if row.get("type") == "assistant":
+                now_model = str((row.get("message") or {}).get("model") or "")
+        if now_model:
+            if (model and now_model != model and not operator_switch
+                    and is_downgrade(model, now_model) and idx >= start_line):
+                seen = str(row.get("timestamp") or last_ts)[:19]
+                if seen and not (max_age_days and _age_days(seen) > max_age_days):
+                    add({"gate": "model", "by": "model fallback",
+                         "reason": f"{model} -> {now_model}",
+                         "remedy_kind": "none",
+                         "remedy": (
+                             f"Not a config gap. From {seen}Z this lane ran on "
+                             f"{now_model}, not the {model} it was briefed on (the cyber "
+                             f"filter moves a session for good). A lead it closed "
+                             f"exhausted or refuted after that moment was not closed by "
+                             f"the model the queue assumes: `cbh leads reopen <file> "
+                             f"--note \"lane fell back to {now_model} at {seen}Z\"` and "
+                             f"give it a fresh lane."),
+                         "pattern": path.stem,      # one row per lane, never folded
+                         "what": f"transcript {path.name}",
+                         "first_seen": seen, "tool": "",
+                         "session_id": "",
+                         "actor": "subagent" if "subagents" in str(path) else "main",
+                         "engagement": lane_engagement}, memdir)
+                    added += 1
+            if model_rank(now_model):
+                model = now_model
+                operator_switch = False
         if '"timestamp"' in line:
             try:
                 ts = json.loads(line).get("timestamp")
@@ -506,10 +580,13 @@ def render(rows: list[dict], stale: bool = False) -> str:
     elif stale and held:
         out += [f"Every row, stale ones included ({len(held)} of {len(all_rows)} have no "
                 f"refusal in the last {STALE_AFTER_DAYS} days).", ""]
-    order = {"classifier": 0, "permission": 1, "workspace": 2}
+    order = {"model": 0, "classifier": 1, "permission": 2, "workspace": 3}
     rows = sorted(rows, key=lambda r: (order.get(r.get("gate", ""), 9),
                                        -int(r.get("count") or 1)))
     for gate, title, lead in (
+        ("model", "Model fallback",
+         "A lane moved to a weaker model mid-run. Nothing to widen: read which verdicts it "
+         "reached after the switch, and reopen those leads for a fresh lane."),
         ("classifier", "Auto mode classifier",
          "Remedy: one narrow entry per row in `autoMode.allow`, then "
          "`python3 scripts/apply-automode.py --apply`."),

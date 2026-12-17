@@ -259,8 +259,12 @@ python scripts/gen_skill_catalog.py && python scripts/lint_skills.py`.
 
 Installed list is generated: `skills/bb-local-toolkit/SKILL.md` (`scripts/gen_toolstand.py --check`).
 Restricted although installed: `nuclei`, `dalfox` (one targeted check on a confirmed finding, never a
-sweep); `interactsh-client` (public server — confirm the program permits OOB; forbidden on
-`*.redprog.example`).
+sweep); `interactsh-client` — point it at OUR OWN sink, never a public `oast.*` one, because a
+public server puts the engagement's hostnames in a stranger's logs. The sink is armed per
+engagement and `cbh oob marker --engagement <eng>` prints the exact client line (server, token and
+`-o` path) plus the payloads; `cbh oob` refuses an engagement whose own files ban out-of-band
+traffic, which is how `*.redprog.example` stays forbidden in code rather than in prose. `docs/oob.md`,
+build `docs/oob-selfhost.md`.
 Not installable here (no pip/docker/cargo): `semgrep`, `trufflehog`, `arjun`/`paramspider`/`x8`/`uro`,
 `jwt_tool`, `bbot` — use `gitleaks`+`trivy`+`jsluice`, `ffuf`+`katana`+`qsreplace`, manual JWT work,
 and say so in write-ups.

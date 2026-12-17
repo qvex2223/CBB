@@ -250,7 +250,11 @@ class AnOutboundRequestNeedsAListener(unittest.TestCase):
             f = _finding(d, "the image optimizer fetches a url we choose", declared="ssrf")
             rep = class_proof.grade(f.read_text().lower(), [art], d, f.stem)
             self.assertFalse(rep["ok"])
-            self.assertIn("oob-responder.py", rep["reason"])
+            # The reason must name the remedy a lane can actually run. It used to name
+            # `oob-responder.py --port <p>` "on a host the target can reach" — an instruction
+            # no lane could satisfy, because the host did not exist until 2026-12-17.
+            self.assertIn("cbh oob marker", rep["reason"])
+            self.assertIn("cbh oob hits", rep["reason"])
 
     def test_a_hit_log_proves_it(self):
         with tempfile.TemporaryDirectory() as d:

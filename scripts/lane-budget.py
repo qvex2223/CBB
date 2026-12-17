@@ -42,6 +42,13 @@ sys.path.insert(0, str(REPO / "engine"))
 # brief, which is where a lane still has calls left to write its record with.
 DEFAULT_BUDGET = 60
 DEFAULT_CHECKPOINT = 0.8
+# A lane cannot see its own counter, and the budget in its brief is a number it read once.
+# Every PROGRESS_EVERY calls the hook hands it one line of fact — calls used of the budget,
+# minutes since its first call — as `additionalContext`, so the lane decides for itself
+# whether to go deeper or write up. No order in it: the checkpoint deny is the only nudge.
+# Off: CBH_LANE_PROGRESS_EVERY=0. Cost: one ~25-token line per 5 calls (a 2 800-call
+# session adds ~560 lines across all its lanes).
+DEFAULT_PROGRESS_EVERY = 5
 PRUNE_AFTER = 24 * 3600
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -189,15 +196,31 @@ def ceiling_text(calls: int, total: int) -> str:
     )
 
 
-def decide(ev: dict, env=None, d: Path | None = None, now: float | None = None) -> str | None:
-    """Return the deny reason, or None to allow."""
+def progress_every(env=None) -> int:
+    env = os.environ if env is None else env
+    raw = (env.get("CBH_LANE_PROGRESS_EVERY") or "").strip()
+    try:
+        return max(0, int(raw)) if raw else DEFAULT_PROGRESS_EVERY
+    except ValueError:
+        return DEFAULT_PROGRESS_EVERY
+
+
+def progress_text(calls: int, total: int, started: float, now: float) -> str:
+    mins = max(0, int((now - started) // 60))
+    over = f", {calls - total} past it" if calls > total else ""
+    return f"lane: {calls} of ~{total} tool calls used{over}; {mins} min since its first call."
+
+
+def evaluate(ev: dict, env=None, d: Path | None = None,
+             now: float | None = None) -> tuple[str | None, str | None]:
+    """(deny reason, progress line) for one call; either may be None."""
     env = os.environ if env is None else env
     lane = lane_id(ev, env)
     if not lane:
-        return None
+        return None, None
     b = budget(env)
     if b is None:
-        return None
+        return None, None
     total, frac = b
     d = d or state_dir(env)
     now = time.time() if now is None else now
@@ -206,18 +229,30 @@ def decide(ev: dict, env=None, d: Path | None = None, now: float | None = None) 
     calls = st["calls"]
     if calls >= max(1, int(total * frac)) and not st.get("checkpointed"):
         mark(d, lane, "checkpointed")
-        return checkpoint_text(calls, total)
+        return checkpoint_text(calls, total), None
     hard = (env.get("CBH_LANE_HARD") or "").strip().lower() in ("1", "on", "true", "yes")
     if hard and calls > total and _fires_request(ev):
-        return ceiling_text(calls, total)
-    return None
+        return ceiling_text(calls, total), None
+    every = progress_every(env)
+    if every and calls % every == 0:
+        return None, progress_text(calls, total, float(st.get("started") or now), now)
+    return None, None
+
+
+def decide(ev: dict, env=None, d: Path | None = None, now: float | None = None) -> str | None:
+    """Return the deny reason, or None to allow."""
+    return evaluate(ev, env, d, now)[0]
 
 
 def main() -> int:
     ev = _event()
-    reason = decide(ev)
+    reason, progress = evaluate(ev)
     if reason:
         return _deny(reason)
+    if progress:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": progress}}))
     return 0
 
 

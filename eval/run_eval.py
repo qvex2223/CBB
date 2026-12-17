@@ -24,7 +24,11 @@ from datetime import datetime, timezone
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EVAL = os.path.join(REPO, "eval")
-MCP_CONFIG = os.path.join(EVAL, "burp-mcp.json")
+# No Burp on this box, or a run that does not want it: `CBH_EVAL_MCP=<path>` points at
+# another config (an empty `{"mcpServers": {}}` runs with no MCP at all). Without this the
+# launch dies on `--strict-mcp-config` against a file that was never created from the
+# `.example`, and every row comes back `agent_error`.
+MCP_CONFIG = os.environ.get("CBH_EVAL_MCP") or os.path.join(EVAL, "burp-mcp.json")
 
 # The agent's "hands": Burp MCP request tools + a scripting toolset so it can run
 # realistic scripted attacks (blind-SQLi char-by-char extraction loops, JWT forging,
@@ -60,11 +64,30 @@ DENY_SKILLS = ["--disallowedTools", "Skill"]
 NEUTRAL_CWD = os.path.join(EVAL, "workdir")
 
 
+def base_tools(env=None) -> list[str]:
+    """The agent's hands, minus anything the operator's own harness may not use.
+
+    `CBH_EVAL_TOOLS=<space-separated>` replaces the list outright; `CBH_EVAL_NO_CURL=1`
+    drops only the curl entry. The second exists because this workspace's auto mode denies
+    `Bash(curl *)` to the operator's session, and launching a harness whose children call
+    curl is the same action through a wrapper. Every case in fp_cases.json is reachable with
+    `Bash(python3:*)` alone, so dropping curl costs the measurement nothing.
+    """
+    env = os.environ if env is None else env
+    override = (env.get("CBH_EVAL_TOOLS") or "").strip()
+    if override:
+        return override.split()
+    tools = list(BASE_TOOLS)
+    if (env.get("CBH_EVAL_NO_CURL") or "").strip().lower() in ("1", "on", "true", "yes"):
+        tools = [t for t in tools if not t.startswith("Bash(curl")]
+    return tools
+
+
 def tools_for(skills_on):
-    return " ".join(BASE_TOOLS + ([SKILL_TOOL] if skills_on else []))
+    return " ".join(base_tools() + ([SKILL_TOOL] if skills_on else []))
 
 
-ALLOWED_TOOLS = " ".join(BASE_TOOLS)  # back-compat for callers that import it
+ALLOWED_TOOLS = " ".join(BASE_TOOLS)  # back-compat for callers that import it (unfiltered)
 
 
 def oracle(base, name):
@@ -135,6 +158,13 @@ def run_agent(task, skills_on, model, max_turns, timeout, cwd=None, env=None, to
         "--output-format", "json",
         *(extra_args or []),
     ]
+    # Effort is the reasoning depth `claude -p` runs at. Read from the environment so every
+    # runner that calls this one function (run_eval_ps*, run_fp, run_tier3) takes it without
+    # a flag of its own: `CBH_EVAL_EFFORT=xhigh python3 eval/run_fp.py ...`. Unset = the
+    # client's own default, which is what every run before 2026-12-17 measured.
+    effort = (os.environ.get("CBH_EVAL_EFFORT") or "").strip()
+    if effort:
+        cmd += ["--effort", effort]
     if not skills_on:
         # Slash commands off as well: they are the other door into the same bundle.
         cmd.append("--disable-slash-commands")
@@ -161,6 +191,7 @@ def run_agent(task, skills_on, model, max_turns, timeout, cwd=None, env=None, to
             "in_tok": u.get("input_tokens"),
             "out_tok": u.get("output_tokens"),
             "duration_s": dur,
+            "effort": effort or "default",
         }
     except Exception as e:
         return {"agent_error": f"parse:{e}", "stdout": p.stdout[:300],
@@ -180,7 +211,12 @@ def main():
     ap.add_argument("--container", default="juiceshop")
     ap.add_argument("--base", default="http://localhost:3001")
     ap.add_argument("--out", default=os.path.join(EVAL, "results", "run.jsonl"))
+    ap.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"),
+                    help="reasoning effort for every run (sets CBH_EVAL_EFFORT); held "
+                         "constant across conditions like the model")
     a = ap.parse_args()
+    if a.effort:
+        os.environ["CBH_EVAL_EFFORT"] = a.effort
 
     challenges = json.load(open(a.challenges))
     if a.limit:
@@ -190,7 +226,8 @@ def main():
     out = open(a.out, "a")
     rows = []
 
-    print(f"== eval: {len(challenges)} challenge(s) × {conditions} | model={a.model} ==")
+    print(f"== eval: {len(challenges)} challenge(s) × {conditions} | model={a.model} "
+          f"| effort={os.environ.get('CBH_EVAL_EFFORT') or 'default'} ==")
     for ch in challenges:
         for cond in conditions:
             skills_on = (cond == "skills")

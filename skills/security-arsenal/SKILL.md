@@ -72,7 +72,7 @@ Most engagements end at step 2 — modern WAFs trip on the parser-quirk class be
 
 Every blind primitive (blind SQLi, blind XSS, blind SSRF, blind RCE, blind XXE) needs OOB confirmation. Without it, you can't tell the bug from a parser-error log. Phase 2D's hardened lab proved the gate kills FPs that look identical to real bugs at the surface — error messages with `you have an error in your SQL syntax` text in a 500 page can be parser logs from a different request entirely, hit a Burp Collaborator domain (or interactsh) and confirm callback before filing.
 
-OOB callback infrastructure ranking by 2026: (1) Burp Collaborator (Pro license; cleanest), (2) interactsh-client (open source; comparable), (3) DNSLog.cn (free but logged by third party — never use for paid engagements), (4) self-hosted catch-all DNS + HTTP listener (most reliable for long-running engagements).
+OOB callback infrastructure ranking by 2026: (0) **this workspace's own sink** — `cbh oob marker --engagement <eng>`, a self-hosted interactsh plus `oob-responder.py` on a VPS we control; use this and nothing else, because every other option puts the engagement's hostnames in someone else's logs, (1) Burp Collaborator (Pro license; cleanest of the third parties), (2) a public `oast.*` interactsh server (open source, but the server is not ours), (3) DNSLog.cn (free and logged by a third party — never on a paid engagement).
 
 ### Marker discipline
 
