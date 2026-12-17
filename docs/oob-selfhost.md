@@ -160,7 +160,7 @@ EnvironmentFile=/etc/interactsh/env
 WorkingDirectory=/var/lib/interactsh
 Environment=HOME=/var/lib/interactsh
 ExecStart=/usr/local/bin/interactsh-server -domain ${DOMAIN} -ip ${IP} -token ${TOKEN} \
-          -http-port 80 -dns-port 53 -https-port 443 -smtp-port 25 -disable-update-check
+          -http-port 8080 -dns-port 53 -https-port 443 -smtp-port 25 -disable-update-check
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
@@ -189,7 +189,7 @@ public resolvers reach our nameserver. `journalctl -u interactsh` showing
 `authz_status: valid` for `*.oob.example-sink.top` followed by `certificate obtained
 successfully` proves the chain registry → Porkbun → our NS end to end.
 
-### 4b. The responder, beside it on port 8088
+### 4b. The responder, on port 80
 `interactsh-server` is a **passive ear**: it records that a request arrived and always
 answers the same thing. Two techniques from
 `docs/disclosed-reports/HIGH-CRIT-LESSONS-2026-11.md` need an ear that answers the way we
@@ -207,12 +207,67 @@ behind NAT on `172.16.2.85/22`):
   which turns a blind sink readable.
 - **a body we control** — `/final/<marker>` returns `cbh-oob-final <marker>`. An app echoing
   that proves the BYTES came from us, a stronger claim than "a request went out".
+- **a 302 encoded in the HOSTNAME** (added 2026-12-17) — for a fetcher that lets us choose
+  only the name. `r-10-112-75-148.<redirect-token>.oob.<domain>` answers `302` to
+  `http://10.112.75.148/` **on every path**, `r-10-112-75-148-p8080.…` adds a port, and
+  `rx-<base32 of a url>.…` carries a whole URL (a DNS label holds 63 characters, so 37
+  bytes after the `rx-` prefix). The three path routes above all need a path we pick;
+  `biz-confirmation-fetcher-ssrf-blind-20261201` gets none, so without this form its one
+  paying arm cannot be fired at all.
+
+  The `<redirect-token>` label is mandatory and is a **credential**, not a setting: the
+  destination is wholly caller-chosen, so a tokenless form would make the box an open
+  redirector for anyone who learned the domain, and a hop out of our host would be
+  someone else's attack. Without the label the responder answers the ordinary `200`
+  catch-all and emits no `Location`. It is stored 0600 beside the interactsh token, in
+  `hunt-memory/oob/credentials.json` under `<sink>#redirect` and in
+  `/etc/oob-responder/env` on the box, read into the unit through `EnvironmentFile=`
+  because a unit file itself is world-readable. A form that matches but will not decode
+  (an octet over 255, base32 that is not an absolute URL) answers `400` with the reason,
+  since a typo in a stored name must not read back as "the fetcher never came". Each hop
+  is logged with the decoded `redirect_to`.
+
+  Verified live 2026-12-17, redirect following off: the fetcher's own path
+  `/mailru-domainTESTTOKEN.html` and `/` both answered `302 Location:
+  http://10.112.75.148/`; the `-p8080` form gave `http://10.112.75.148:8080/`; the same
+  name without the token label gave `200 cbh-oob /`; `r-999-1-1-1.…` gave
+  `400 cbh-oob host redirect: octet out of range`. The synthetic rows were then removed
+  from the log, which holds only the three scanner hits.
 
 Installed 2026-12-17 at `/usr/local/bin/oob-responder.py`, as its own `--system` user
 `oobresp` under `/etc/systemd/system/oob-responder.service`, hardened as interactsh is plus
 `RestrictAddressFamilies=AF_INET AF_INET6`, `SystemCallFilter=@system-service`,
-`MemoryDenyWriteExecute=true` and `LockPersonality=true`, run as `python3 -I`. Port 8088 is
-open in `ufw`.
+`MemoryDenyWriteExecute=true` and `LockPersonality=true`, run as `python3 -I`.
+
+**It holds port 80, and interactsh's HTTP moved to 8080** (2026-12-17). The reason is a
+target, not a preference: `standoff365/webmail1`'s
+`primitives/biz-confirmation-fetcher-ssrf-blind-20261201.md` records that the fetch
+destination comes solely from the stored domain `name`, the scheme is `http`, the paths are
+the server's own `/mailru-domain<TOKEN>.html` and `/`, and **no port is expressible**. The
+one arm that would turn that primitive into the paid version is a 302 into an internal
+address, so the thing that answers `http://<name>/` has to be the responder. The write-up
+calls that arm "the single arm that would turn this into the paid version", and it was
+unreachable while interactsh sat on 80.
+
+What the swap costs: an interactsh HTTP payload now lands on the responder instead of the
+client, so the hit appears in the responder's log and is collected with
+`cbh oob hits --engagement <eng> --pull`, not in the `-o` file. `cbh oob marker` prints that
+against the HTTP line, because a lane that fires the HTTP payload and then reads an empty
+client log would record "no callback" against a target that answered — the one failure an
+OOB oracle must not produce. DNS (53), HTTPS (443) and SMTP (25) are untouched, and the
+Let's Encrypt wildcard renews over `dns-01`, so nothing in the certificate path wanted 80.
+
+Binding 80 as an unprivileged user needs `AmbientCapabilities=CAP_NET_BIND_SERVICE` with
+`CapabilityBoundingSet=CAP_NET_BIND_SERVICE`; `NoNewPrivileges=true` does not block a
+capability systemd grants. `ufw` has 80 and 8080 open; 8088 was closed again.
+
+Port 80 is scanned continuously by the whole internet. Minutes after the move the remote log
+held `GET /admin/v2/clusters` and `GET /console/login/LoginForm.jsp` from a cloud scanner,
+both addressed to the bare IP. A hit log is evidence, so `engine/oob.py:_addressed_by_name`
+merges only rows whose `Host` header names the sink — a target fetches the name we stored,
+a scanner dials the address it found. The filter is on the merge, not the capture: the log
+on the box keeps every line, and a row whose `Host` cannot be read is kept rather than
+dropped.
 
 Verified live from this box, with redirect following switched off:
 
@@ -240,7 +295,7 @@ On this box, per engagement:
 ```bash
 cbh oob arm --engagement standoff365/<name> --kind self --server interactsh \
             --sink oob.example-sink.top --token '<token>' \
-            --responder-base http://203.0.113.9:8088 \
+            --responder-base http://oob.example-sink.top \
             --responder-ssh root@203.0.113.9 \
             --responder-key ~/.ssh/oob_sink_ed25519 \
             --responder-log /var/lib/oob-responder/oob.jsonl \

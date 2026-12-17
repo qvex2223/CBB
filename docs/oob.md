@@ -43,11 +43,22 @@ in ONE 0600 file, `hunt-memory/oob/credentials.json` (git-ignored) — never in 
 Two listeners run on that box, and they answer different questions. `interactsh-server` on
 53/80/443/25 is the **passive ear**: it records that a request arrived, and always answers
 the same thing — a DNS hit alone proves the outbound attempt, which is why a DOMAIN and not
-a bare address is the thing worth paying for. `scripts/oob-responder.py` on 8088 is the ear
+a bare address is the thing worth paying for. `scripts/oob-responder.py` on port 80 is the ear
 that answers the way we tell it: `/redirect/<marker>?to=<url>` (one 302 anywhere, which is
 how you measure redirect-following and whether an allowlist is re-checked after the hop),
 `/loop/<marker>/<n>` (the `301, 302, 303, 307, 308` ladder, twice, then `/final/`), and
 `/final/<marker>` (a body WE chose, so an app echoing it proves the bytes came from us).
+
+All three need a path we pick. Where the fetcher picks the path itself and expresses no
+port — `standoff365/webmail1`'s `biz-confirmation-fetcher-ssrf-blind-20261201` fetches its
+own `/mailru-domain<TOKEN>.html` and `/` over http on a domain `name` we store — none of
+them ever arrives, so the destination travels in the HOSTNAME instead:
+`r-10-112-75-148.<redirect-token>.<sink>` answers `302 http://10.112.75.148/` on every
+path, `-p8080` adds a port, `rx-<base32>` carries a whole URL in 37 bytes. The
+`<redirect-token>` label is mandatory and is a CREDENTIAL, kept under `<sink>#redirect` in
+`hunt-memory/oob/credentials.json`: the destination is wholly caller-chosen, so without
+the label the box would be an open redirector for whoever learns the domain, and a hop out
+of it would be someone else's attack. Tokenless names get the ordinary `200` catch-all.
 Its log lives on the droplet — it has no client polling from here — so read it with
 `cbh oob hits --engagement <eng> --pull`, which merges by whole line and never displaces a
 row the interactsh client already wrote.

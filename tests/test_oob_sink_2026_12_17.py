@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import base64
 import json
 import sys
 import tempfile
@@ -393,3 +394,108 @@ class ADeadSinkMustNotMintAPayload(unittest.TestCase):
         ok, why = O.sink_alive("oob.example.top")
         self.assertTrue(ok)
         self.assertIn("liveness unchecked", why)
+
+
+class PortEightyIsScannedByTheWholeInternet(unittest.TestCase):
+    """The responder moved to port 80 on 2026-12-17, because the one arm that pays on
+    `biz-confirmation-fetcher-ssrf-blind-20261201` can express only `http://<name>/` — no
+    port. Within minutes the remote log held two cloud-scanner requests. A hit log is the
+    oracle `class_proof` reads, so what gets MERGED has to stay attributable."""
+
+    def test_a_row_dialled_at_the_bare_address_is_not_merged(self):
+        rows = [json.dumps({"path": "/admin/v2/clusters",
+                            "headers": {"Host": "203.0.113.9:8088"}}),
+                json.dumps({"path": "/console/login/LoginForm.jsp",
+                            "headers": {"Host": "203.0.113.9"}})]
+        kept, noise = O._addressed_by_name(rows, "oob.example-sink.top")
+        self.assertEqual(kept, [], "a scanner's request must not enter the hit log")
+        self.assertEqual(noise, 2)
+
+    def test_a_row_addressed_to_the_sink_by_name_is_merged(self):
+        rows = [json.dumps({"path": "/", "headers":
+                            {"Host": "cbhdead01.abcdef.oob.example-sink.top"}})]
+        kept, noise = O._addressed_by_name(rows, "oob.example-sink.top")
+        self.assertEqual(len(kept), 1, "the target fetches the NAME we stored")
+        self.assertEqual(noise, 0)
+
+    def test_the_host_header_is_matched_whatever_its_case(self):
+        rows = [json.dumps({"headers": {"host": "x.OOB.EXAMPLE-SINK.TOP"}})]
+        kept, noise = O._addressed_by_name(rows, "oob.example-sink.top:80")
+        self.assertEqual((len(kept), noise), (1, 0))
+
+    def test_an_unreadable_row_is_kept_not_dropped(self):
+        rows = ["{not json", json.dumps({"no": "headers"})]
+        kept, noise = O._addressed_by_name(rows, "oob.example-sink.top")
+        self.assertEqual(len(kept), 2,
+                         "dropping a row we cannot parse loses the one hit that mattered")
+        self.assertEqual(noise, 0)
+
+    def test_with_no_sink_configured_nothing_is_filtered(self):
+        rows = [json.dumps({"headers": {"Host": "anything"}})]
+        self.assertEqual(O._addressed_by_name(rows, ""), (rows, 0))
+
+
+def _responder():
+    """Load scripts/oob-responder.py by path: it is a script, not an importable module."""
+    import importlib.util
+    here = Path(__file__).resolve().parent.parent / "scripts" / "oob-responder.py"
+    spec = importlib.util.spec_from_file_location("oob_responder_under_test", here)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class AFetcherMayLetUsChooseOnlyTheName(unittest.TestCase):
+    """`standoff365/webmail1` `biz-confirmation-fetcher-ssrf-blind-20261201`: the destination
+    comes solely from the stored domain `name`, the paths are the server's own and no port
+    is expressible, so `/redirect/<marker>?to=` is unreachable and the destination has to
+    travel in the hostname. Its write-up calls the 302-into-an-internal-address arm "the
+    single arm that would turn this into the paid version"."""
+
+    def setUp(self):
+        self.r = _responder()
+
+    def test_the_destination_decodes_from_the_leftmost_label(self):
+        self.assertEqual(self.r.host_redirect("r-10-112-75-148.tok.oob.example-sink.top", "tok"),
+                         ("http://10.112.75.148/", None))
+
+    def test_a_port_can_be_carried_too(self):
+        self.assertEqual(self.r.host_redirect("r-127-0-0-1-p8080.tok.oob.example-sink.top", "tok"),
+                         ("http://127.0.0.1:8080/", None))
+
+    def test_base32_carries_a_whole_url_path_included(self):
+        raw = base64.b32encode(b"http://169.254.169.254/latest/").decode().lower().rstrip("=")
+        url, why = self.r.host_redirect(f"rx-{raw}.tok.oob.example-sink.top", "tok")
+        self.assertEqual((url, why), ("http://169.254.169.254/latest/", None))
+
+    def test_without_the_token_label_there_is_no_hop(self):
+        """An open redirector on a public box serves whoever finds it: the destination is
+        wholly caller-chosen, so the token is what stops a stranger aiming our host."""
+        self.assertEqual(self.r.host_redirect("r-10-112-75-148.oob.example-sink.top", "tok"),
+                         (None, None))
+
+    def test_with_no_token_configured_the_form_is_off_entirely(self):
+        self.assertEqual(self.r.host_redirect("r-10-112-75-148.tok.oob.example-sink.top", ""),
+                         (None, None))
+
+    def test_the_token_is_not_accepted_as_the_leftmost_label(self):
+        self.assertEqual(self.r.host_redirect("tok.oob.example-sink.top", "tok"), (None, None))
+
+    def test_a_malformed_form_answers_with_a_reason_not_the_catch_all(self):
+        """A typo in a stored name must not read back as "the fetcher never came"."""
+        url, why = self.r.host_redirect("r-999-1-1-1.tok.oob.example-sink.top", "tok")
+        self.assertIsNone(url)
+        self.assertIn("octet out of range", why)
+
+    def test_base32_that_is_not_an_absolute_url_is_refused(self):
+        url, why = self.r.host_redirect("rx-aaaa.tok.oob.example-sink.top", "tok")
+        self.assertIsNone(url)
+        self.assertIn("absolute http(s) URL", why)
+
+    def test_a_port_in_the_host_header_does_not_break_the_decode(self):
+        self.assertEqual(self.r.host_redirect("r-10-0-0-1.tok.oob.example-sink.top:80", "tok"),
+                         ("http://10.0.0.1/", None))
+
+    def test_an_ordinary_name_is_left_to_the_path_routes(self):
+        self.assertEqual(self.r.host_redirect("cbhabc.sess.oob.example-sink.top", "tok"),
+                         (None, None))

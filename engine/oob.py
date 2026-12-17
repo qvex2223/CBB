@@ -166,6 +166,16 @@ def token_of(sink: str) -> str:
     return load_creds().get(sink, "")
 
 
+def redirect_token_of(sink: str) -> str:
+    """The label a Host must carry for the responder's host-encoded 302.
+
+    Kept beside the interactsh token and for the same reason: without it the box is an
+    open redirector for whoever learns the domain, so it is a credential, not a setting,
+    and it never goes into a `profile.json` a write-up quotes.
+    """
+    return load_creds().get(f"{sink}#redirect", "")
+
+
 def cmd_arm(a) -> int:
     verdict, why = policy(a.engagement)
     if verdict == "forbidden":
@@ -207,6 +217,8 @@ def cmd_arm(a) -> int:
     p.write_text(json.dumps(prof, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if getattr(a, "token", None):
         save_cred(sink, a.token)
+    if getattr(a, "redirect_token", None):
+        save_cred(f"{sink}#redirect", a.redirect_token)
     if getattr(a, "responder_base", None) or getattr(a, "responder_ssh", None):
         prof["oob"]["responder"] = {
             "base": (a.responder_base or "").rstrip("/"),
@@ -297,9 +309,11 @@ def cmd_marker(a) -> int:
               "caused it.")
         print(f"  1. start the listener:  {cmd}")
         print(f"  2. it prints <session>.{sink}; the payloads are then")
-        print(f"       DNS:   {marker}.<session>.{sink}")
-        print(f"       HTTP:  http://{marker}.<session>.{sink}/")
-        print(f"       HTTPS: https://{marker}.<session>.{sink}/")
+        print(f"       DNS:   {marker}.<session>.{sink}        (interactsh, port 53)")
+        print(f"       HTTPS: https://{marker}.<session>.{sink}/  (interactsh, port 443)")
+        print(f"       HTTP:  http://{marker}.<session>.{sink}/   (port 80 is the RESPONDER:")
+        print(f"              the hit lands in ITS log, not the client's. Pull it:")
+        print(f"              cbh oob hits --engagement {a.engagement} --pull)")
         if not tok:
             print(f"  (no token stored for {sink} — `cbh oob arm … --token <token>`)")
     else:
@@ -314,6 +328,19 @@ def cmd_marker(a) -> int:
         print(f"       ladder:      {resp}/loop/{marker}/0   "
               f"(301,302,303,307,308 x2, then /final/{marker})")
         print(f"       our body:    {resp}/final/{marker}  ->  cbh-oob-final {marker}")
+        rtok = redirect_token_of(sink)
+        if rtok:
+            print(f"\n     host-encoded 302, for a fetcher that lets us choose only the NAME")
+            print(f"     (its own path, no port expressible — then /redirect/?to= never arrives):")
+            print(f"       store as the name:  r-10-112-75-148.{rtok}.{sink}")
+            print(f"                           -> 302 http://10.112.75.148/ on EVERY path")
+            print(f"       with a port:        r-10-112-75-148-p8080.{rtok}.{sink}")
+            print(f"       any url (37 bytes): rx-<base32 of the url>.{rtok}.{sink}")
+            print(f"       the {rtok} label is what keeps the box from being an open")
+            print(f"       redirector for whoever learns the domain; without it: 200, no hop.")
+        else:
+            print(f"       (no redirect token stored — a name-only fetcher cannot be served:"
+                  f"\n        cbh oob arm --engagement {a.engagement} … --redirect-token <label>)")
         print(f"       its log lives on that box:  cbh oob hits --engagement "
               f"{a.engagement} --pull")
     if a.lead:
@@ -403,6 +430,45 @@ def cmd_hits(a) -> int:
     return 0
 
 
+def _addressed_by_name(rows: list, sink: str) -> tuple[list, int]:
+    """Keep the responder rows addressed to the sink BY NAME; count the rest as noise.
+
+    Port 80 is scanned by the whole internet. Within minutes of the responder moving there
+    the remote log held `GET /admin/v2/clusters` and `GET /console/login/LoginForm.jsp`
+    from a cloud scanner, both with `Host: 203.0.113.9:8088` — the bare address.
+
+    A hit log is EVIDENCE: `class_proof` reads it as the oracle for ssrf/xxe/blind-rce, and
+    a report cites it. A log that mixes in traffic no target caused is not attributable,
+    and the first triager to notice a stranger's request in it is entitled to disbelieve
+    the rest. So the merge keeps only what was addressed to the sink's hostname: a target
+    fetches the NAME we stored in its field, while a scanner dials the address it found.
+
+    The remote log keeps every line — the filter is on the merge, not on the capture, so
+    the raw record on the box stays complete. A row whose Host cannot be read is KEPT:
+    dropping an unparsable row silently is how an oracle loses the one hit that mattered.
+    """
+    host_key = "host"
+    sink_host = sink.rsplit(":", 1)[0].strip().lower()
+    if not sink_host:
+        return rows, 0
+    kept, noise = [], 0
+    for ln in rows:
+        try:
+            hdrs = (json.loads(ln).get("headers") or {})
+            host = next((str(v) for k, v in hdrs.items() if str(k).lower() == host_key), None)
+        except (ValueError, TypeError, AttributeError):
+            kept.append(ln)
+            continue
+        if host is None:
+            kept.append(ln)
+            continue
+        if sink_host in host.lower():
+            kept.append(ln)
+        else:
+            noise += 1
+    return kept, noise
+
+
 def pull_responder(eng: str) -> int:
     """Fetch the responder's log from the box it runs on, and merge it in.
 
@@ -438,6 +504,7 @@ def pull_responder(eng: str) -> int:
         print(f"responder pull failed ({out.returncode}): {out.stderr.strip()[:300]}")
         return 1
     fetched = [ln.strip() for ln in out.stdout.splitlines() if ln.strip().startswith("{")]
+    fetched, noise = _addressed_by_name(fetched, str(o.get("sink", "")))
     log = hit_log(eng)
     log.parent.mkdir(parents=True, exist_ok=True)
     have = set()
@@ -450,7 +517,8 @@ def pull_responder(eng: str) -> int:
             for ln in new_rows:
                 fh.write(ln + "\n")
     print(f"responder pull: {len(fetched)} row(s) on {ssh_target}, "
-          f"{len(new_rows)} new -> {log}")
+          f"{len(new_rows)} new -> {log}"
+          + (f" ({noise} row(s) addressed to the bare address, not merged)" if noise else ""))
     return 0
 
 
@@ -491,6 +559,9 @@ def main(argv=None) -> int:
     s.add_argument("--token", default=None,
                    help="the interactsh server's -token, stored 0600 in "
                         "hunt-memory/oob/credentials.json, never in profile.json")
+    s.add_argument("--redirect-token", default=None,
+                   help="the responder's --redirect-token: the label a Host must carry "
+                        "for a host-encoded 302, stored 0600 beside the interactsh token")
     s.add_argument("--responder-base", default=None,
                    help="base URL of scripts/oob-responder.py, e.g. http://1.2.3.4:8088 "
                         "(controlled Location, status ladder, a body we choose)")
